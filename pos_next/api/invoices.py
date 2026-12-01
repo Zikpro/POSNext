@@ -743,6 +743,8 @@ def update_invoice(data):
         frappe.flags.ignore_account_permission = True
         if rung_up_by:
             invoice_doc.flags.pos_next_rung_up_by = rung_up_by
+        # Till return: submit_invoice splits its loyalty share itself (P0-4)
+        invoice_doc.flags.pos_next_till_return = True
 
         pos_profile_doc = None
         if pos_profile:
@@ -1368,6 +1370,7 @@ def submit_invoice(invoice=None, data=None):
             invoice_doc.update(invoice)
         if rung_up_by:
             invoice_doc.flags.pos_next_rung_up_by = rung_up_by
+        invoice_doc.flags.pos_next_till_return = True  # loyalty split below (P0-4)
             
         # =========================
         # FORCE COST CENTER

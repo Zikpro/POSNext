@@ -10,6 +10,7 @@ and through POSNext's submit_invoice, and read the real Loyalty Point Entry and 
 rows. Every test is rolled back to a savepoint.
 """
 
+import json
 from unittest.mock import patch
 
 import frappe
@@ -162,3 +163,45 @@ class TestLoyaltyAmountThroughSubmitInvoice(LoyaltyRedemptionTestCase):
 		self.assertEqual(si.loyalty_amount, 0.01)
 		self.assertEqual(self.points_used(si.name), 1)
 		self.assertEqual(self.loyalty_expense(si.name), 0.01)
+
+
+class TestDeskReturnOfPointsPaidSale(TestLoyaltyAmountThroughSubmitInvoice):
+	"""P0-4: a return of a points-paid sale gives the points share back once."""
+
+	def points_paid_sale(self):
+		from pos_next.api.invoices import submit_invoice
+
+		frappe.set_user(self.cashier)
+		try:
+			return submit_invoice(invoice={
+				"doctype": "Sales Invoice", "is_pos": 1, "pos_profile": self.profile, "company": self.company,
+				"customer": self.customer, "posting_date": nowdate(),
+				"items": [{"item_code": self.item, "qty": 1, "uom": "Nos", "price_list_rate": 44.90, "rate": 44.90}],
+				"redeem_loyalty_points": 1, "loyalty_points": 398,  # 3.98
+				"payments": [{"mode_of_payment": self.mop, "amount": 40.92}],
+			}, data={})["name"]
+		finally:
+			frappe.set_user("Administrator")
+
+	def test_desk_make_return_gives_points_back_not_also_credit(self):
+		from erpnext.accounts.doctype.sales_invoice.sales_invoice import make_sales_return
+
+		ret = make_sales_return(self.points_paid_sale())
+		ret.insert()
+		ret.submit()
+		self.assertEqual(ret.outstanding_amount, 0)  # no customer credit on top of the points
+		self.assertEqual((ret.write_off_amount, ret.loyalty_points), (-3.98, -398))
+
+	def test_a_till_return_is_split_once(self):
+		from pos_next.api.invoices import prepare_return_invoice, submit_invoice
+
+		sale = self.points_paid_sale()
+		frappe.set_user(self.cashier)
+		try:
+			ret = json.loads(frappe.as_json(prepare_return_invoice(sale)))  # as the till sends it
+			ret["payments"] = [{"mode_of_payment": self.mop, "amount": -40.92}]
+			result = submit_invoice(invoice=ret, data={})
+		finally:
+			frappe.set_user("Administrator")
+		row = frappe.db.get_value("Sales Invoice", result["name"], ["write_off_amount", "loyalty_points", "outstanding_amount"], as_dict=True)
+		self.assertEqual((row.write_off_amount, row.loyalty_points, row.outstanding_amount), (-3.98, -398, 0))

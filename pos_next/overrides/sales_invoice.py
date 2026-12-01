@@ -141,6 +141,27 @@ class CustomSalesInvoice(SalesInvoice):
 	def validate(self):
 		self._pos_next_set_loyalty_amount_from_points()
 		super().validate()
+		self._pos_next_split_loyalty_on_desk_return()
+
+	def _pos_next_split_loyalty_on_desk_return(self):
+		"""P0-4: book a Desk return of a points-paid sale like a till return.
+
+		Desk "Make Return" carries no loyalty record, so the points share was given back
+		twice: as points and as customer credit. Applied once (no record yet); till
+		returns are split by submit_invoice and skipped here.
+		"""
+		if (
+			not cint(self.get("is_return"))
+			or not self.get("return_against")
+			or self.get("loyalty_redemption_account")
+			or self.flags.get("pos_next_till_return")
+			or cint(self.get("is_consolidated"))
+		):
+			return
+		from pos_next.api.invoices import _apply_loyalty_share_to_return
+
+		if _apply_loyalty_share_to_return(self, self.get("pos_profile")):
+			self.calculate_taxes_and_totals()
 
 	def _pos_next_set_loyalty_amount_from_points(self):
 		"""Work out the loyalty amount from the points redeemed; never take it from the request.
