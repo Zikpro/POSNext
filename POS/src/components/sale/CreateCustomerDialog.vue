@@ -186,6 +186,7 @@
 import { usePOSPermissions } from "@/composables/usePermissions"
 import { useToast } from "@/composables/useToast"
 import { useCountriesStore } from "@/stores/countries"
+import { changedCustomerFields, splitMobile } from "@/utils/customerEdit"
 import { logger } from "@/utils/logger"
 import { Button, Dialog, Input, createResource } from "frappe-ui"
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue"
@@ -236,6 +237,9 @@ const customerData = ref({
 	customer_group: "",
 	territory: "",
 })
+
+// Edit mode: the customer's values when the form was opened, from the server (P0-1)
+const originalCustomer = ref(null)
 
 // =============================================================================
 // Computed
@@ -354,18 +358,13 @@ const createCustomerResource = createResource({
 	},
 })
 
+// Edit: only the fields the cashier changed are sent; blanks never are (P0-1).
+// update_customer also never blanks a field, and saves mobile/email on the Contact.
 const updateCustomerResource = createResource({
-	url: "frappe.client.set_value",
+	url: "pos_next.api.customers.update_customer",
 	makeParams: () => ({
-		doctype: "Customer",
-		name: props.customer?.name,
-		fieldname: {
-			customer_name: customerData.value.customer_name,
-			customer_group: customerData.value.customer_group || null,
-			territory: customerData.value.territory || null,
-			mobile_no: customerData.value.mobile_no || "",
-			email_id: customerData.value.email_id || "",
-		},
+		customer: props.customer?.name,
+		...changedCustomerFields(originalCustomer.value, customerData.value),
 	}),
 	onSuccess: (data) => {
 		showSuccess(__("Customer {0} updated successfully", [data.customer_name]))
@@ -396,6 +395,17 @@ const createListResource = (doctype, onSuccess) =>
 const customerGroupsResource = createListResource("Customer Group", (names) => (customerGroups.value = names))
 const territoriesResource = createListResource("Territory", (names) => (territories.value = names))
 
+// Edit mode: the customer's real values (the cart's copy has no group or territory)
+const customerDetailsResource = createResource({
+	url: "frappe.client.get_value",
+	makeParams: () => ({
+		doctype: "Customer",
+		filters: { name: props.customer?.name },
+		fieldname: ["customer_name", "mobile_no", "email_id", "customer_group", "territory"],
+	}),
+	auto: false,
+})
+
 const posProfileResource = createResource({
 	url: "frappe.client.get_value",
 	makeParams: () => ({
@@ -419,10 +429,21 @@ const loadDialogData = async () => {
 	// Lazy load countries (non-blocking)
 	countriesStore.loadCountries()
 
-	// Load form options
-	await territoriesResource.reload()
+	// Load form options. A list the user may not read must not stop the dialog
+	// before its permission check (the Create button would stay disabled).
+	try {
+		await territoriesResource.reload()
+	} catch {
+		// keep the default territory list
+	}
 	customerGroupsResource.reload()
 	checkPermissions()
+
+	if (isEditMode.value) {
+		await loadCustomerForEdit()
+		// Keep the customer's own country code; only default it from the till when unknown
+		if (selectedCountryCode.value) return
+	}
 
 	// Set country from POS Profile
 	if (props.posProfile) {
@@ -430,6 +451,34 @@ const loadDialogData = async () => {
 	} else {
 		selectedCountryCode.value = "+20"
 	}
+}
+
+/** Fill the edit form from the customer's real record and remember it (P0-1). */
+const loadCustomerForEdit = async () => {
+	fillForm(props.customer) // instant, from the cart's copy
+	try {
+		const record = await customerDetailsResource.fetch()
+		if (record) fillForm({ ...props.customer, ...record })
+	} catch (err) {
+		log.error("Could not load the customer's details", err)
+	}
+	// Show the customer's own group/territory even when the list the user may read lacks them
+	const { customer_group, territory } = customerData.value
+	if (customer_group && !customerGroups.value.includes(customer_group)) customerGroups.value = [...customerGroups.value, customer_group]
+	if (territory && !territories.value.includes(territory)) territories.value = [...territories.value, territory]
+	originalCustomer.value = { ...customerData.value }
+}
+
+const fillForm = (customer) => {
+	if (!customer) return
+	customerData.value.customer_name = customer.customer_name || ""
+	customerData.value.email_id = customer.email_id || ""
+	customerData.value.customer_group = customer.customer_group || ""
+	customerData.value.territory = customer.territory || ""
+	customerData.value.mobile_no = customer.mobile_no || ""
+	const { code, number } = splitMobile(customer.mobile_no)
+	if (code) selectedCountryCode.value = code
+	phoneNumber.value = number
 }
 
 const checkPermissions = async () => {
@@ -449,6 +498,11 @@ const handleCreate = async () => {
 		return showError(__("Customer Name is required"))
 	}
 	if (isEditMode.value) {
+		if (!Object.keys(changedCustomerFields(originalCustomer.value, customerData.value)).length) {
+			showSuccess(__("No changes to save"))
+			show.value = false
+			return
+		}
 		await updateCustomerResource.submit()
 	} else {
 		await createCustomerResource.submit()
@@ -465,6 +519,7 @@ const resetForm = () => {
 	})
 	selectedCountryCode.value = ""
 	phoneNumber.value = ""
+	originalCustomer.value = null
 }
 
 // =============================================================================
@@ -474,31 +529,6 @@ const resetForm = () => {
 watch(
 	() => props.initialName,
 	(name) => name && (customerData.value.customer_name = name)
-)
-
-// Pre-fill form when customer prop changes (edit mode)
-watch(
-	() => props.customer,
-	(customer) => {
-		if (customer?.name) {
-			customerData.value.customer_name = customer.customer_name || ""
-			customerData.value.email_id = customer.email_id || ""
-			customerData.value.customer_group = customer.customer_group || ""
-			customerData.value.territory = customer.territory || ""
-			// Handle mobile_no with country code
-			if (customer.mobile_no) {
-				customerData.value.mobile_no = customer.mobile_no
-				if (customer.mobile_no.includes("-")) {
-					const [code, ...rest] = customer.mobile_no.split("-")
-					selectedCountryCode.value = code
-					phoneNumber.value = rest.join("-")
-				} else {
-					phoneNumber.value = customer.mobile_no
-				}
-			}
-		}
-	},
-	{ immediate: true }
 )
 
 watch(
@@ -513,6 +543,8 @@ watch(
 )
 
 watch(selectedCountryCode, async () => {
+	// Only a new customer's territory follows the country; an edit keeps the customer's
+	if (isEditMode.value) return
 	await nextTick()
 	updateTerritoryFromCountry()
 })
