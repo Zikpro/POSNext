@@ -1,0 +1,164 @@
+# Copyright (c) 2026, BrainWise and contributors
+# For license information, please see license.txt
+
+"""CustomSalesInvoice: the loyalty amount is worked out from the points (P0-2).
+
+ERPNext (up to at least 16.26) keeps a loyalty_amount already on the invoice, so a
+request saying "1 point = 44.90" was paid in full for one point. These tests submit real
+Sales Invoices as a user holding only POSNext Cashier, through ERPNext's document API
+and through POSNext's submit_invoice, and read the real Loyalty Point Entry and GL Entry
+rows. Every test is rolled back to a savepoint.
+"""
+
+from unittest.mock import patch
+
+import frappe
+from frappe.utils import add_days, nowdate
+
+from pos_next.api.test_role_rules import RoleRulesTestCase, make_user
+
+CASHIER_ROLE = "POSNext Cashier"
+CONVERSION = 0.01  # 1 point = 0.01
+
+
+class LoyaltyRedemptionTestCase(RoleRulesTestCase):
+	def setUp(self):
+		super().setUp()
+		self.company = frappe.db.get_value("Company", {}, "name")
+		self.cost_center = frappe.get_cached_value("Company", self.company, "cost_center")
+		expense = frappe.db.get_value(
+			"Account", {"company": self.company, "root_type": "Expense", "is_group": 0}, "name"
+		)
+		self.program = frappe.get_doc({
+			"doctype": "Loyalty Program", "loyalty_program_name": "_Test P0-2 Loyalty", "company": self.company,
+			"from_date": add_days(nowdate(), -1), "loyalty_program_type": "Single Tier Program",
+			"conversion_factor": CONVERSION, "expiry_duration": 30, "expense_account": expense,
+			"cost_center": self.cost_center,
+			"collection_rules": [{"tier_name": "Base", "collection_factor": 1, "min_spent": 0}],
+		}).insert(ignore_permissions=True).name
+		self.customer = frappe.get_doc({
+			"doctype": "Customer", "customer_name": "_Test P0-2 Customer", "customer_type": "Individual",
+			"customer_group": frappe.db.get_value("Customer Group", {"is_group": 0}, "name"),
+			"territory": frappe.db.get_value("Territory", {"is_group": 0}, "name"),
+			"loyalty_program": self.program,
+		}).insert(ignore_permissions=True).name
+		frappe.get_doc({
+			"doctype": "Loyalty Point Entry", "company": self.company, "loyalty_program": self.program,
+			"loyalty_program_tier": "Base", "customer": self.customer, "invoice_type": "Sales Invoice",
+			"loyalty_points": 10000, "purchase_amount": 0, "posting_date": add_days(nowdate(), -1),
+			"expiry_date": add_days(nowdate(), 30),
+		}).insert(ignore_permissions=True)
+		self.item = frappe.get_doc({
+			"doctype": "Item", "item_code": "_Test P0-2 Item", "item_name": "_Test P0-2 Item",
+			"item_group": frappe.db.get_value("Item Group", {"is_group": 0}, "name"),
+			"stock_uom": "Nos", "is_stock_item": 0, "is_sales_item": 1,
+		}).insert(ignore_permissions=True).name
+		self.cashier = make_user("pos-p02-cashier@example.com", CASHIER_ROLE)
+
+	def invoice(self, **values):
+		"""A plain Sales Invoice for 44.90 (ERPNext's document API, as the cashier)."""
+		doc = {
+			"doctype": "Sales Invoice", "customer": self.customer, "company": self.company,
+			"is_pos": 0, "update_stock": 0, "disable_rounded_total": 1, "cost_center": self.cost_center,
+			"items": [{"item_code": self.item, "qty": 1, "uom": "Nos", "rate": 44.90, "cost_center": self.cost_center}],
+			"redeem_loyalty_points": 1, "loyalty_redemption_cost_center": self.cost_center,
+		}
+		doc.update(values)
+		frappe.set_user(self.cashier)
+		try:
+			si = frappe.get_doc(doc)
+			si.insert()
+			si.submit()
+			return si
+		finally:
+			frappe.set_user("Administrator")
+
+	def points_used(self, invoice_name):
+		return -sum(
+			e.loyalty_points
+			for e in frappe.get_all(
+				"Loyalty Point Entry", filters={"invoice": invoice_name}, fields=["loyalty_points"]
+			)
+			if e.loyalty_points < 0
+		)
+
+	def loyalty_expense(self, invoice_name):
+		account = frappe.db.get_value("Loyalty Program", self.program, "expense_account")
+		return sum(
+			g.debit
+			for g in frappe.get_all(
+				"GL Entry", filters={"voucher_no": invoice_name, "account": account, "is_cancelled": 0},
+				fields=["debit"],
+			)
+		)
+
+
+class TestLoyaltyAmountFromPoints(LoyaltyRedemptionTestCase):
+	def test_a_forged_amount_is_replaced_by_points_times_the_factor(self):
+		# The attack: 1 point, but the request says it is worth 44.90.
+		si = self.invoice(loyalty_points=1, loyalty_amount=44.90)
+		self.assertEqual(si.loyalty_amount, 0.01)
+		self.assertEqual(si.outstanding_amount, 44.89)  # the rest is still owed
+		self.assertEqual(si.status, "Partly Paid")  # only 0.01 was paid, by the point
+		self.assertEqual(self.points_used(si.name), 1)
+		self.assertEqual(self.loyalty_expense(si.name), 0.01)  # not 44.90
+
+	def test_points_with_no_amount_get_the_right_amount(self):
+		# How the till and the Desk form send it: points only.
+		si = self.invoice(loyalty_points=449)
+		self.assertEqual(si.loyalty_amount, 4.49)
+		self.assertEqual(si.outstanding_amount, 40.41)
+		self.assertEqual(self.points_used(si.name), 449)
+
+	def test_a_correct_amount_is_unchanged(self):
+		si = self.invoice(loyalty_points=4490, loyalty_amount=44.90)
+		self.assertEqual(si.loyalty_amount, 44.90)
+		self.assertEqual(si.outstanding_amount, 0)
+		self.assertEqual(si.status, "Paid")
+
+	def test_negative_points_are_refused(self):
+		with self.assertRaisesRegex(frappe.ValidationError, "cannot be negative"):
+			self.invoice(loyalty_points=-100, loyalty_amount=0)
+
+	def test_more_value_than_the_total_is_refused_using_the_real_amount(self):
+		# 5000 points = 50.00 > 44.90: ERPNext's own check now sees the real amount.
+		with self.assertRaisesRegex(frappe.ValidationError, "more value than the Total"):
+			self.invoice(loyalty_points=5000, loyalty_amount=1)
+
+
+class TestLoyaltyAmountThroughSubmitInvoice(LoyaltyRedemptionTestCase):
+	"""The same attack through POSNext's own endpoint, as the till would call it."""
+
+	def setUp(self):
+		super().setUp()
+		patcher = patch("frappe.log_error")  # submit_invoice logs before re-raising
+		patcher.start()
+		self.addCleanup(patcher.stop)
+		self.profile = None
+		for name in frappe.get_all("POS Profile", filters={"disabled": 0, "company": self.company}, pluck="name"):
+			mop = frappe.db.get_value("POS Payment Method", {"parent": name, "default": 1}, "mode_of_payment")
+			if mop:
+				self.profile, self.mop = name, mop
+				break
+		if not self.profile:
+			self.skipTest("No POS Profile with a default payment method for this company")
+
+	def test_a_forged_amount_through_submit_invoice_is_replaced(self):
+		from pos_next.api.invoices import submit_invoice
+
+		payload = {
+			"doctype": "Sales Invoice", "is_pos": 1, "pos_profile": self.profile, "company": self.company,
+			"customer": self.customer, "posting_date": nowdate(),
+			"items": [{"item_code": self.item, "qty": 1, "uom": "Nos", "price_list_rate": 44.90, "rate": 44.90}],
+			"redeem_loyalty_points": 1, "loyalty_points": 1, "loyalty_amount": 44.90,  # forged
+			"payments": [{"mode_of_payment": self.mop, "amount": 44.89}],  # pays the real rest
+		}
+		frappe.set_user(self.cashier)
+		try:
+			result = submit_invoice(invoice=payload, data={})
+		finally:
+			frappe.set_user("Administrator")
+		si = frappe.get_doc("Sales Invoice", result["name"])
+		self.assertEqual(si.loyalty_amount, 0.01)
+		self.assertEqual(self.points_used(si.name), 1)
+		self.assertEqual(self.loyalty_expense(si.name), 0.01)

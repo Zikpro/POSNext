@@ -138,6 +138,36 @@ class CustomSalesInvoice(SalesInvoice):
 	for wallet payment methods marked with is_wallet_payment.
 	"""
 
+	def validate(self):
+		self._pos_next_set_loyalty_amount_from_points()
+		super().validate()
+
+	def _pos_next_set_loyalty_amount_from_points(self):
+		"""Work out the loyalty amount from the points redeemed; never take it from the request.
+
+		ERPNext (up to at least 16.26) keeps a loyalty_amount already on the invoice
+		instead of recalculating it (loyalty_program.validate_loyalty_points), so a request
+		saying "1 point = 44.90" was paid in full for one point. The field is read-only only
+		on the form; any API call could set it. Here, before ERPNext's totals and loyalty
+		checks run, the amount is always points x the programme's conversion factor, rounded
+		like the Desk form does, and negative points are refused. ERPNext then checks the
+		points balance and that the amount is not more than the invoice total, as before.
+
+		Returns are left alone: their loyalty fields record points restored, not redeemed.
+		"""
+		if not cint(self.get("redeem_loyalty_points")) or cint(self.get("is_return")):
+			return
+
+		points = flt(self.get("loyalty_points"))
+		if points < 0:
+			frappe.throw(frappe._("Loyalty points to redeem cannot be negative."))
+
+		program = self.get("loyalty_program") or frappe.db.get_value(
+			"Customer", self.customer, "loyalty_program"
+		)
+		factor = flt(frappe.db.get_value("Loyalty Program", program, "conversion_factor")) if program else 0
+		self.loyalty_amount = flt(points * factor, self.precision("loyalty_amount"))
+
 	# ------------------------------------------------------------------
 	# Loyalty handling on returns
 	#

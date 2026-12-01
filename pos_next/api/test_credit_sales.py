@@ -5,6 +5,9 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+import frappe
+from frappe.tests import IntegrationTestCase
+
 from pos_next.api import credit_sales
 
 
@@ -101,3 +104,47 @@ class TestCreditSales(unittest.TestCase):
 		with patch("pos_next.api.credit_sales.frappe.get_doc", return_value=payment_entry):
 			with self.assertRaisesRegex(RuntimeError, "is not a valid customer advance"):
 				credit_sales._create_payment_entry_from_advance(invoice_doc, "PE-0001", 25)
+
+
+class TestCreditMethodsAreNotOpenToHTTP(IntegrationTestCase):
+	"""P0-3: the credit journal methods are internal; no logged-in user may call them over HTTP."""
+
+	METHODS = (
+		"pos_next.api.credit_sales.cancel_credit_journal_entries",
+		"pos_next.api.credit_sales.redeem_customer_credit",
+	)
+
+	def setUp(self):
+		super().setUp()
+		frappe.set_user("Administrator")
+		frappe.db.savepoint("credit_http_test")
+		from pos_next.api.test_role_rules import make_user
+
+		self.cashier = make_user("pos-p03-cashier@example.com", "POSNext Cashier")
+
+	def tearDown(self):
+		frappe.set_user("Administrator")
+		frappe.db.rollback(save_point="credit_http_test")
+		super().tearDown()
+
+	def test_a_cashier_cannot_call_them_over_http(self):
+		from frappe.handler import execute_cmd
+
+		frappe.set_user(self.cashier)
+		for method in self.METHODS:
+			with self.subTest(method=method), self.assertRaises(frappe.PermissionError):
+				# the same gate an HTTP call to /api/method/<method> goes through
+				execute_cmd(method)
+
+	def test_even_a_system_manager_cannot_call_them_over_http(self):
+		from frappe.handler import execute_cmd
+
+		for method in self.METHODS:
+			with self.subTest(method=method), self.assertRaises(frappe.PermissionError):
+				execute_cmd(method)
+
+	def test_the_cancel_hook_still_calls_it_directly(self):
+		# Server code calls the function directly, not over HTTP: still works.
+		with patch("pos_next.api.credit_sales.frappe.get_all", return_value=[]) as get_all:
+			credit_sales.cancel_credit_journal_entries("ACC-SINV-NOT-A-REAL-ONE")
+		get_all.assert_called()

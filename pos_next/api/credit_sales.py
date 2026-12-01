@@ -498,7 +498,8 @@ def assert_credit_fully_allocated(redeemed_customer_credit, customer_credit_dict
 		)
 
 
-@frappe.whitelist()
+# Not whitelisted (P0-3): only submit_invoice calls it, after its own checks.
+# Over HTTP any logged-in user could apply any customer's credit to any invoice.
 def redeem_customer_credit(invoice_name, customer_credit_dict):
 	"""
 	Redeem customer credit by creating Journal Entries.
@@ -918,7 +919,8 @@ def assert_credit_not_spent(invoice_name):
 	)
 
 
-@frappe.whitelist()
+# Not whitelisted (P0-3): only the Sales Invoice before_cancel hook calls it.
+# Over HTTP any logged-in user could cancel the journal that paid a sale from credit.
 def cancel_credit_journal_entries(invoice_name):
 	"""
 	Cancel journal entries created for credit redemption when invoice is cancelled.
