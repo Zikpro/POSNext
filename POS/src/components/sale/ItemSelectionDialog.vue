@@ -121,9 +121,11 @@
 									ref="quantityInput"
 									v-model.number="quantity"
 									type="number"
-									:min="isKgQuantity ? '0.001' : '1'"
-									:step="isKgQuantity ? '0.001' : '1'"
-									:inputmode="isKgQuantity ? 'decimal' : 'numeric'"
+									:min="isWeighedQuantity ? '0.001' : '1'"
+									:step="isWeighedQuantity ? '0.001' : '1'"
+									:inputmode="isWeighedQuantity ? 'decimal' : 'numeric'"
+									:data-scale-target="isWeighedQuantity ? 'qty' : null"
+									:placeholder="isWeighedQuantity ? __('Weight') : null"
 									class="w-full text-center border-0 text-sm font-semibold focus:outline-none focus:ring-0 bg-transparent [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
 									@blur="validateQuantity"
 									@keydown.enter="confirm"
@@ -139,8 +141,13 @@
 							</button>
 						</div>
 
-						<!-- Quick Quantity Buttons -->
-						<div class="flex gap-2 mt-3">
+						<!-- Weighed item with no fresh scale weight: weigh it or type it (P0-7) -->
+						<p v-if="weightHint" class="mt-2 text-xs text-orange-700 bg-orange-50 rounded-lg p-2 text-center">
+							{{ weightHint }}
+						</p>
+
+						<!-- Quick Quantity Buttons (not for weighed units) -->
+						<div v-if="!isWeighedQuantity" class="flex gap-2 mt-3">
 							<button
 								v-for="qty in [1, 5, 10, 20]"
 								:key="qty"
@@ -241,6 +248,7 @@ import { computed, nextTick, ref, watch } from "vue"
 import TranslatedHTML from "../common/TranslatedHTML.vue"
 import { offlineState } from "@/utils/offline/offlineState"
 import { getCachedVariants, cacheItems } from "@/utils/offline/items"
+import { isWeighedUom } from "@/utils/scaleWeight"
 
 const props = defineProps({
 	modelValue: Boolean,
@@ -253,6 +261,16 @@ const props = defineProps({
 	currency: {
 		type: String,
 		default: DEFAULT_CURRENCY,
+	},
+	// Units sold by weight (UOM "Weighed on Scale") and a function returning the fresh
+	// scale weight or null (POSSale.currentScaleWeight)
+	weighedUoms: {
+		type: Array,
+		default: () => ["Kg"],
+	},
+	getScaleWeight: {
+		type: Function,
+		default: () => null,
 	},
 })
 
@@ -301,21 +319,41 @@ const stockWarning = computed(() => {
 })
 
 /**
- * Validates quantity input. Kg items keep decimal precision (e.g. scale
- * weights); every other UOM is rounded to a valid positive integer.
+ * Weighed units (UOM "Weighed on Scale") keep decimal precision (scale weights) and
+ * are never set to a guessed 1: without a weight the quantity stays empty and the
+ * item cannot be added (P0-7). Every other UOM is a whole number, as before.
  */
-// Kg items (weighed on the scale) keep decimal precision; every other UOM
-// keeps the existing whole-number-only behavior exactly as it was.
-const isKgQuantity = computed(() => {
-	return (props.item?.stock_uom || "").trim().toLowerCase() === "kg"
+const isWeighedQuantity = computed(() =>
+	props.mode === "uom" &&
+	isWeighedUom(selectedOption.value?.uom || props.item?.stock_uom, props.weighedUoms),
+)
+const weightHint = ref("")
+
+/** The quantity a weighed unit starts with: the fresh scale weight, or empty. */
+function startWeighedQuantity() {
+	const weight = props.item?.resolved_qty || props.getScaleWeight?.() || null
+	quantity.value = weight
+	weightHint.value = weight ? "" : __("Place the item on the scale, or type the weight.")
+}
+
+// Switching between a weighed and a counted unit resets the quantity accordingly
+watch(isWeighedQuantity, (weighed, wasWeighed) => {
+	if (!props.modelValue || weighed === wasWeighed) return
+	if (weighed) {
+		startWeighedQuantity()
+	} else {
+		weightHint.value = ""
+		if (!quantity.value || quantity.value < 1) quantity.value = 1
+		quantity.value = Math.max(1, Math.round(quantity.value))
+	}
 })
 
 function validateQuantity() {
-	if (isKgQuantity.value) {
-		// Decimal quantities are valid for Kg (e.g. 0.382, 1.250) — only
-		// guard against invalid/zero/negative values, same fallback as below.
+	if (isWeighedQuantity.value) {
+		// Decimal weights are valid (e.g. 0.382, 1.250). An invalid, zero or negative
+		// value is cleared, never replaced by 1.
 		if (!quantity.value || isNaN(quantity.value) || quantity.value <= 0) {
-			quantity.value = 1
+			quantity.value = null
 		}
 		return
 	}
@@ -331,7 +369,7 @@ function validateQuantity() {
 
 // Quantity counter functions
 function incrementQuantity() {
-	quantity.value = Math.max(1, quantity.value + 1)
+	quantity.value = Math.max(1, (Number(quantity.value) || 0) + 1)
 }
 
 function decrementQuantity() {
@@ -470,6 +508,7 @@ watch([() => props.mode, () => props.item], ([, newItem]) => {
 async function loadOptions() {
 	selectedOption.value = null
 	quantity.value = props.item.resolved_qty || 1
+	weightHint.value = ""
 	selectedAttributes.value = {} // Reset attribute selection
 
 	if (props.mode === "variant") {
@@ -499,6 +538,7 @@ async function loadOptions() {
 				selectedOption.value = options.value[0]
 			}
 		}
+		if (isWeighedQuantity.value) startWeighedQuantity()
 		loading.value = false
 	}
 }
@@ -576,6 +616,10 @@ function confirm() {
 		// Parent can keep dialog open by switching mode (variant → UOM)
 		const option = { ...selectedOption.value }
 		if (props.mode === "uom") {
+			if (isWeighedQuantity.value && !(Number(quantity.value) > 0)) {
+				weightHint.value = __("Enter the weight before adding the item.")
+				return
+			}
 			option.quantity = quantity.value
 		}
 		emit("option-selected", option)

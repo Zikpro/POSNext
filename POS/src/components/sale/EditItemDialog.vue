@@ -101,6 +101,7 @@
 															<div class="flex-1 h-full flex items-center justify-center px-2">
 																<input
 																	v-model.number="localQuantity"
+																	:data-scale-target="isWeighedLine ? 'qty' : null"
 																	type="number"
 																	min="0.0001"
 																	step="any"
@@ -293,6 +294,7 @@ import { useSerialNumberStore } from "@/stores/serialNumber"
 import { getItemStock } from "@/utils/stockValidator"
 import { ceilCurrency, formatCurrency as formatCurrencyUtil, getCurrencySymbol, roundCurrency } from "@/utils/currency"
 import { discountPercent, isWithinLimit, maxDiscountAmount } from "@/utils/discountLimit"
+import { isWeighedUom } from "@/utils/scaleWeight"
 import { Button, FeatherIcon, createResource } from "frappe-ui"
 import { computed, ref, watch } from "vue"
 import SelectInput from "@/components/common/SelectInput.vue"
@@ -336,6 +338,10 @@ const removedSerials = ref([]) // Track serials removed during this edit session
 const originalSerials = ref([]) // Original serials when dialog opened
 const originalPriceListRate = ref(0) // Original price_list_rate when dialog opened (for rate edit validation)
 const offerPercent = ref(0) // What an offer already takes off this item; the user's limit applies on top
+
+// Only a line sold in a weighed unit takes its quantity from the scale (P0-5): the
+// scale fills only the input marked data-scale-target="qty".
+const isWeighedLine = computed(() => isWeighedUom(localUom.value, settingsStore.weighedUoms))
 
 // The user's discount limit (POS Role Rule, or POS Settings): null = any discount
 const discountLimit = computed(() => settingsStore.discountLimit)

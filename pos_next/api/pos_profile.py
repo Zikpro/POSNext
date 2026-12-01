@@ -89,7 +89,9 @@ def get_pos_settings(pos_profile):
 		pos_settings = DEFAULT_POS_SETTINGS.copy()
 
 	# Outside the try on purpose: a failure here must not hand out default powers.
-	return apply_rules_to_settings(pos_settings, pos_profile)
+	from pos_next.api.weighing import add_weighed_uoms
+
+	return add_weighed_uoms(apply_rules_to_settings(pos_settings, pos_profile))
 
 
 @frappe.whitelist()

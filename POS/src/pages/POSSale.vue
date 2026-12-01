@@ -599,6 +599,8 @@
 				:mode="cartStore.selectionMode"
 				:pos-profile="shiftStore.profileName"
 				:currency="shiftStore.profileCurrency"
+				:weighed-uoms="settingsStore.weighedUoms"
+				:get-scale-weight="currentScaleWeight"
 				@option-selected="handleOptionSelected"
 			/>
 
@@ -1030,6 +1032,7 @@ import { useLocale } from "@/composables/useLocale";
 import { session } from "@/data/session";
 import { useUserData } from "@/data/user";
 import { parseError } from "@/utils/errorHandler";
+import { freshScaleWeight, isWeighedUom } from "@/utils/scaleWeight";
 import { cleanupUserSession } from "@/utils/sessionCleanup";
 import { offlineWorker } from "@/utils/offline/workerClient";
 import { cacheOfflineReceiptPayload } from "@/utils/offline/offlineReceiptCache";
@@ -1230,7 +1233,8 @@ onMounted(async () => {
 
 	// Scale readings published by WeightService (zp_avery_weigtscale)
 	window.addEventListener("scale:weight", handleScaleWeight);
-	window.addEventListener("scale:disconnected", clearScaleWeight);
+	window.addEventListener("scale:connected", handleScaleConnected);
+	window.addEventListener("scale:disconnected", handleScaleDisconnected);
 	window.addEventListener("scale:error", clearScaleWeight);
 
 	// Set up real-time stock update listener
@@ -1772,7 +1776,8 @@ onUnmounted(() => {
 	window.removeEventListener("stockSyncComplete", handleStockSyncComplete);
 	window.removeEventListener("stockSyncError", handleStockSyncError);
 	window.removeEventListener("scale:weight", handleScaleWeight);
-	window.removeEventListener("scale:disconnected", clearScaleWeight);
+	window.removeEventListener("scale:connected", handleScaleConnected);
+	window.removeEventListener("scale:disconnected", handleScaleDisconnected);
 	window.removeEventListener("scale:error", clearScaleWeight);
 });
 
@@ -1840,19 +1845,49 @@ async function handleShiftClosed() {
 	}
 }
 
-// Latest valid scale reading in kg, or null when the platform is empty, the
-// weight is still moving, or the scale went away. Fed by the "scale:weight"
-// window event that WeightService (zp_avery_weigtscale) already publishes;
-// isValid() is true only when value > 0 AND the reading is stable.
-const lastScaleWeight = ref(null);
+// The last reading from the scale (WeightService in zp_avery_weigtscale publishes
+// "scale:weight"), kept only while it can be trusted: cleared when the scale stops
+// answering, errors, disconnects or reconnects (P0-6). It is used only through
+// currentScaleWeight(), which also requires it to be stable and fresh.
+const lastScaleReading = ref(null);
+const scaleConnected = ref(false);
 
 function handleScaleWeight(event) {
-	const reading = event.detail;
-	lastScaleWeight.value = reading?.isValid?.() ? reading.value : null;
+	lastScaleReading.value = event.detail || null;
+	scaleConnected.value = true;
 }
 
 function clearScaleWeight() {
-	lastScaleWeight.value = null;
+	lastScaleReading.value = null;
+}
+
+function handleScaleConnected() {
+	scaleConnected.value = true;
+	clearScaleWeight(); // a reconnect never revives an old reading
+}
+
+function handleScaleDisconnected() {
+	scaleConnected.value = false;
+	clearScaleWeight();
+}
+
+/** The weight to use now (kg etc.), or null when there is no fresh, stable reading. */
+function currentScaleWeight() {
+	return freshScaleWeight(lastScaleReading.value, { connected: scaleConnected.value });
+}
+
+/** True when the item is sold in a weighed unit (UOM "Weighed on Scale"). */
+function isWeighedItem(item) {
+	return isWeighedUom(item?.uom || item?.stock_uom, settingsStore.weighedUoms);
+}
+
+/**
+ * No fresh weight for a weighed item (P0-7): never add it at a guessed 1. Open the
+ * quantity window with an empty quantity, so the cashier weighs it or types the weight.
+ */
+function askForWeight(item) {
+	cartStore.setPendingItem(item, null, "uom");
+	uiStore.showItemSelectionDialog = true;
 }
 
 function handleItemSelected(item, autoAdd = false) {
@@ -1873,6 +1908,14 @@ function handleItemSelected(item, autoAdd = false) {
 					is_resolved_barcode: true, // Mark as readonly
 				};
 				cartStore.addItem(resolvedItem, item.resolved_qty, true, shiftStore.currentProfile);
+			} else if (isWeighedItem(item)) {
+				// Weighed item: the quantity comes from the scale, never a guessed 1 (P0-7)
+				const weight = currentScaleWeight();
+				if (weight) {
+					cartStore.addItem(item, weight, true, shiftStore.currentProfile);
+				} else {
+					askForWeight(item);
+				}
 			} else {
 				cartStore.addItem(item, 1, true, shiftStore.currentProfile);
 			}
@@ -1926,13 +1969,20 @@ function handleItemSelected(item, autoAdd = false) {
 
 	// Add to cart
 	try {
-		// Single-UOM Kg items are weighed, and this direct-add branch is the only
-		// path they take — the UOM dialog (where the scale normally fills qty)
-		// never opens for them. Use the live scale reading when one is available.
-		const isKgItem = (item.stock_uom || "").trim().toLowerCase() === "kg";
-		const qty = isKgItem && lastScaleWeight.value ? lastScaleWeight.value : 1;
+		// Single-unit items take this direct-add branch. A weighed item uses the fresh
+		// scale reading; without one it is not added at 1 but the cashier is asked to
+		// weigh it or type the weight (P0-7).
+		if (isWeighedItem(item)) {
+			const weight = currentScaleWeight();
+			if (!weight) {
+				askForWeight(item);
+				return;
+			}
+			cartStore.addItem(item, weight, false, shiftStore.currentProfile);
+			return;
+		}
 
-		cartStore.addItem(item, qty, false, shiftStore.currentProfile);
+		cartStore.addItem(item, 1, false, shiftStore.currentProfile);
 	} catch (error) {
 		uiStore.showError(
 			__("Insufficient Stock"),

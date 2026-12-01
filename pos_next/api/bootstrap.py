@@ -227,7 +227,9 @@ def _get_pos_settings(pos_profile_doc):
 
 	# The logged-in user's till powers (POS Role Rule). Outside the try on purpose:
 	# a failure here must not hand out default powers.
-	return apply_rules_to_settings(settings, pos_profile_doc.name)
+	from pos_next.api.weighing import add_weighed_uoms
+
+	return add_weighed_uoms(apply_rules_to_settings(settings, pos_profile_doc.name))
 
 
 def _get_payment_methods(pos_profile_name):

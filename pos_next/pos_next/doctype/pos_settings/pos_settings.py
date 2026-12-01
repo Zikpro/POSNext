@@ -131,6 +131,10 @@ def get_pos_settings(pos_profile, for_till=0):
 
 		apply_rules_to_settings(settings, pos_profile)
 
+		from pos_next.api.weighing import add_weighed_uoms
+
+		add_weighed_uoms(settings)
+
 	return settings
 
 

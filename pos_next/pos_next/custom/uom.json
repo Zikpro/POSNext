@@ -1,0 +1,20 @@
+{
+ "custom_fields": [
+  {
+   "default": "0",
+   "description": "Tick for units sold by weight (for example Kg, g, lb). The till takes the quantity of items sold in this unit from the weighing scale.",
+   "dt": "UOM",
+   "fieldname": "pos_next_weighed_on_scale",
+   "fieldtype": "Check",
+   "insert_after": "must_be_whole_number",
+   "label": "Weighed on Scale",
+   "module": "POS Next",
+   "name": "UOM-pos_next_weighed_on_scale"
+  }
+ ],
+ "custom_perms": [],
+ "doctype": "UOM",
+ "links": [],
+ "property_setters": [],
+ "sync_on_migrate": 1
+}

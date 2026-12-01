@@ -87,6 +87,8 @@ export const usePOSSettingsStore = defineStore("posSettings", () => {
 		session_lock_timeout: 5,
 		// The user's till powers (POS Role Rule)
 		...ROLE_RULE_DEFAULTS,
+		// Units sold by weight (UOM "Weighed on Scale"); see utils/scaleWeight.js
+		weighed_uoms: [],
 	})
 
 	const isLoading = ref(false)
@@ -282,6 +284,12 @@ export const usePOSSettingsStore = defineStore("posSettings", () => {
 	const allowAwardLoyaltyPoints = computed(() =>
 		Boolean(Number(settings.value.allow_award_loyalty_points)),
 	)
+	/** Units sold by weight (UOM "Weighed on Scale"); "Kg" until any is ticked. */
+	const weighedUoms = computed(() =>
+		Array.isArray(settings.value.weighed_uoms) && settings.value.weighed_uoms.length
+			? settings.value.weighed_uoms
+			: ["Kg"],
+	)
 	const roleRulesSource = computed(
 		() => settings.value.role_rules_source || "pos_settings",
 	)
@@ -410,6 +418,7 @@ export const usePOSSettingsStore = defineStore("posSettings", () => {
 			session_lock_timeout: 5,
 			// The user's till powers (POS Role Rule)
 			...ROLE_RULE_DEFAULTS,
+			weighed_uoms: [],
 		}
 		isLoaded.value = false
 	}
@@ -554,6 +563,7 @@ export const usePOSSettingsStore = defineStore("posSettings", () => {
 		allowReturnWithoutReceipt,
 		allowAwardLoyaltyPoints,
 		roleRulesSource,
+		weighedUoms,
 
 		// Actions
 		loadSettings,
