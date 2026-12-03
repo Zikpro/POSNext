@@ -205,3 +205,64 @@ class TestDeskReturnOfPointsPaidSale(TestLoyaltyAmountThroughSubmitInvoice):
 			frappe.set_user("Administrator")
 		row = frappe.db.get_value("Sales Invoice", result["name"], ["write_off_amount", "loyalty_points", "outstanding_amount"], as_dict=True)
 		self.assertEqual((row.write_off_amount, row.loyalty_points, row.outstanding_amount), (-3.98, -398, 0))
+
+
+class TestReturnAfterPointsExpired(TestDeskReturnOfPointsPaidSale):
+	"""P1-1: points restored by a return come back even if the points they used have expired."""
+
+	def setUp(self):
+		super().setUp()
+		frappe.db.set_value("Loyalty Program", self.program, "from_date", add_days(nowdate(), -60))
+		# Spent first (earliest expiry); expired by the time of the return.
+		frappe.get_doc({
+			"doctype": "Loyalty Point Entry", "company": self.company, "loyalty_program": self.program,
+			"loyalty_program_tier": "Base", "customer": self.customer, "invoice_type": "Sales Invoice",
+			"loyalty_points": 1000, "purchase_amount": 0, "posting_date": add_days(nowdate(), -50),
+			"expiry_date": add_days(nowdate(), -10),
+		}).insert(ignore_permissions=True)
+
+	def balance(self):
+		from erpnext.accounts.doctype.loyalty_program.loyalty_program import get_loyalty_details
+
+		return get_loyalty_details(self.customer, self.program, expiry_date=nowdate(), company=self.company).loyalty_points
+
+	def till_return(self, sale):
+		from pos_next.api.invoices import prepare_return_invoice, submit_invoice
+
+		frappe.set_user(self.cashier)
+		try:
+			ret = json.loads(frappe.as_json(prepare_return_invoice(sale)))
+			ret["payments"] = [{"mode_of_payment": self.mop, "amount": -40.92}]
+			return submit_invoice(invoice=ret, data={})["name"]
+		finally:
+			frappe.set_user("Administrator")
+
+	def test_expired_points_come_back_with_a_fresh_expiry(self):
+		from pos_next.api.invoices import submit_invoice
+
+		frappe.set_user(self.cashier)
+		try:  # 398 points spent on D-40 from the entry expiring D-10
+			sale = submit_invoice(invoice={
+				"doctype": "Sales Invoice", "is_pos": 1, "pos_profile": self.profile, "company": self.company,
+				"customer": self.customer, "posting_date": add_days(nowdate(), -40), "set_posting_time": 1,
+				"items": [{"item_code": self.item, "qty": 1, "uom": "Nos", "price_list_rate": 44.90, "rate": 44.90}],
+				"redeem_loyalty_points": 1, "loyalty_points": 398,
+				"payments": [{"mode_of_payment": self.mop, "amount": 40.92}],
+			}, data={})["name"]
+		finally:
+			frappe.set_user("Administrator")
+		self.assertEqual(str(frappe.db.get_value("Sales Invoice", sale, "posting_date")), add_days(nowdate(), -40))
+		self.assertEqual(self.balance(), 10000)  # the sale's own earning has expired too
+
+		ret = self.till_return(sale)
+		self.assertEqual(self.balance(), 10398)
+		reissued = frappe.get_all("Loyalty Point Entry", filters={"invoice": ret}, fields=["loyalty_points", "expiry_date"])
+		self.assertEqual([(r.loyalty_points, str(r.expiry_date)) for r in reissued], [(398, add_days(nowdate(), 30))])
+
+		frappe.get_doc("Sales Invoice", ret).cancel()
+		self.assertEqual(self.balance(), 10000)
+		self.assertFalse(frappe.db.exists("Loyalty Point Entry", {"invoice": ret}))
+
+	def test_unexpired_points_are_restored_once(self):
+		self.till_return(self.points_paid_sale())
+		self.assertEqual(self.balance(), 10000)  # all 398 back, the sale's earning gone

@@ -129,6 +129,17 @@ def _pos_next_allocate_redemption(invoice, points):
 	return allocations
 
 
+def _expired_redemption_points(invoice_name, on_date):
+	"""Points of an invoice's redemption rows already expired on on_date (no balance counts them)."""
+	return -cint(
+		frappe.db.sql(
+			"""select sum(loyalty_points) from `tabLoyalty Point Entry`
+			   where invoice = %s and loyalty_points < 0 and expiry_date < %s""",
+			(invoice_name, on_date),
+		)[0][0]
+	)
+
+
 class CustomSalesInvoice(SalesInvoice):
 	"""
 	Custom Sales Invoice class that handles wallet payments correctly.
@@ -437,6 +448,7 @@ class CustomSalesInvoice(SalesInvoice):
 		is_loyalty_return = self._pos_next_is_loyalty_return()
 		if is_loyalty_return:
 			frappe.flags.pos_next_loyalty_return = self.name
+			expired_before = _expired_redemption_points(self.return_against, self.posting_date)
 		try:
 			super().on_submit()
 		finally:
@@ -444,6 +456,38 @@ class CustomSalesInvoice(SalesInvoice):
 				frappe.flags.pos_next_loyalty_return = None
 		if is_loyalty_return:
 			self._pos_next_sync_retained_redemption()
+			self._pos_next_reissue_expired_points(
+				expired_before - _expired_redemption_points(self.return_against, self.posting_date)
+			)
+
+	def _pos_next_reissue_expired_points(self, points):
+		"""P1-1: restored points whose expiry has passed come back as fresh points.
+
+		Deleting an expired redemption row moves no balance, so they would be lost.
+		They expire after the programme's Expiry Duration, counted from the return date.
+		The entry belongs to the return, so cancelling the return removes it.
+		"""
+		if points <= 0:
+			return
+		from frappe.utils import add_days
+
+		duration = cint(frappe.db.get_value("Loyalty Program", self.loyalty_program, "expiry_duration"))
+		doc = frappe.get_doc({
+			"doctype": "Loyalty Point Entry",
+			"company": self.company,
+			"loyalty_program": self.loyalty_program,
+			"loyalty_program_tier": frappe.db.get_value("Customer", self.customer, "loyalty_program_tier"),
+			"customer": self.customer,
+			"invoice_type": "Sales Invoice",
+			"invoice": self.name,
+			"loyalty_points": points,
+			"purchase_amount": 0,
+			"posting_date": self.posting_date,
+			"expiry_date": add_days(self.posting_date, duration),
+			"discretionary_reason": f"Restored by return {self.name}: the points spent had expired",
+		})
+		doc.flags.ignore_permissions = 1
+		doc.insert()
 
 	def on_cancel(self):
 		is_loyalty_return = self._pos_next_is_loyalty_return()
@@ -451,6 +495,9 @@ class CustomSalesInvoice(SalesInvoice):
 			frappe.flags.pos_next_loyalty_return = self.name
 		try:
 			super().on_cancel()
+			if is_loyalty_return:
+				# Points re-issued by this return (P1-1) go with it.
+				self.delete_loyalty_point_entry()
 		finally:
 			if is_loyalty_return:
 				frappe.flags.pos_next_loyalty_return = None
