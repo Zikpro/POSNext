@@ -11,6 +11,8 @@ import frappe
 from frappe import _
 from frappe.utils import add_days, cint, flt, today
 
+from pos_next.overrides.sales_invoice import _pos_next_settle_loyalty_debt
+
 REASON_PREFIX = "Manual award: "
 # Loyalty Point Entry.discretionary_reason is a Data field (140 characters).
 MAX_REASON_LENGTH = 140 - len(REASON_PREFIX)
@@ -81,6 +83,7 @@ def award_loyalty_points(customer, points, reason):
 	})
 	entry.flags.ignore_permissions = True
 	entry.insert()
+	_pos_next_settle_loyalty_debt(customer, program, company)  # P1-2: pay off points owed
 
 	new_balance = _balance(customer, program, company)
 	frappe.get_doc("Customer", customer).add_comment(

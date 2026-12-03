@@ -129,6 +129,59 @@ def _pos_next_allocate_redemption(invoice, points):
 	return allocations
 
 
+# P1-2: expiry of points a return takes back after they were spent, while no earn entry
+# carries them (loyalty debt). It never expires: the debt stays until earning pays it.
+LOYALTY_DEBT_EXPIRY = "9999-12-31"
+
+
+def _pos_next_settle_loyalty_debt(customer, loyalty_program, company):
+	"""Charge loyalty debt to points the customer has, earliest expiry first.
+
+	Each debt row is re-pointed at an unexpired earn entry with room and takes its
+	expiry, like core redemption rows; a row bigger than the room is split. Runs after
+	a return takes points back and whenever points are earned.
+	"""
+	from erpnext.accounts.doctype.loyalty_point_entry.loyalty_point_entry import (
+		get_loyalty_point_entries,
+		get_redemption_details,
+	)
+
+	debts = frappe.get_all(
+		"Loyalty Point Entry",
+		filters={
+			"customer": customer, "loyalty_program": loyalty_program, "company": company,
+			"loyalty_points": ["<", 0], "expiry_date": LOYALTY_DEBT_EXPIRY,
+		},
+		fields=["name", "loyalty_points"],
+		order_by="creation asc",
+	)
+	if not debts:
+		return
+	redeemed = get_redemption_details(customer, loyalty_program, company)
+	for entry in get_loyalty_point_entries(customer, loyalty_program, company):
+		if entry.invoice_type != "Sales Invoice":
+			continue
+		room = cint(entry.loyalty_points + flt(redeemed.get(entry.name)))
+		while room > 0 and debts:
+			debt = debts[0]
+			owed = -cint(debt.loyalty_points)
+			carried = min(owed, room)
+			carried_fields = {"redeem_against": entry.name, "expiry_date": entry.expiry_date}
+			if carried == owed:
+				frappe.db.set_value("Loyalty Point Entry", debt.name, carried_fields, update_modified=False)
+				debts.pop(0)
+			else:
+				debt.loyalty_points = -(owed - carried)
+				frappe.db.set_value("Loyalty Point Entry", debt.name, "loyalty_points", debt.loyalty_points, update_modified=False)
+				part = frappe.copy_doc(frappe.get_doc("Loyalty Point Entry", debt.name))
+				part.update(dict(carried_fields, loyalty_points=-carried))
+				part.flags.ignore_permissions = 1
+				part.insert()
+			room -= carried
+		if not debts:
+			return
+
+
 def _expired_redemption_points(invoice_name, on_date):
 	"""Points of an invoice's redemption rows already expired on on_date (no balance counts them)."""
 	return -cint(
@@ -287,15 +340,17 @@ class CustomSalesInvoice(SalesInvoice):
 		)
 		doc.flags.ignore_permissions = 1
 		doc.save()
+		_pos_next_settle_loyalty_debt(self.customer, self.loyalty_program, self.company)
 		self.set_loyalty_program_tier()
 
 	def delete_loyalty_point_entry(self):
 		"""Allow a return even when the earned points were redeemed elsewhere.
 
-		Core throws in that case. Here the dependent redemption rows are
-		re-pointed at another earn entry with spare capacity (or detached) so
-		the ledger stays consistent. Their amounts are never altered and no
-		unrelated entry is deleted, so the audit trail is preserved.
+		Core throws in that case. Here the dependent redemption rows become
+		loyalty debt (P1-2), then are charged to the customer's other unexpired
+		points (_pos_next_settle_loyalty_debt). What no points carry stays owed
+		instead of expiring with the returned sale's points. Their invoices are
+		untouched and no unrelated entry is deleted.
 
 		Only applied while a return is being processed. Plain invoice
 		cancellation keeps core's guard untouched.
@@ -309,49 +364,15 @@ class CustomSalesInvoice(SalesInvoice):
 		if not own:
 			return
 
-		orphans = frappe.get_all(
-			"Loyalty Point Entry",
-			filters={"redeem_against": ["in", own]},
-			fields=["name", "loyalty_points"],
-		)
-		for orphan in orphans:
-			donor = self._pos_next_find_donor_entry(
-				exclude=own, needed=abs(flt(orphan.loyalty_points))
-			)
-			# Re-point only. The redemption amount and its invoice are untouched.
+		for orphan in frappe.get_all("Loyalty Point Entry", filters={"redeem_against": ["in", own]}, pluck="name"):
 			frappe.db.set_value(
-				"Loyalty Point Entry", orphan.name, "redeem_against", donor, update_modified=False
+				"Loyalty Point Entry", orphan,
+				{"redeem_against": None, "expiry_date": LOYALTY_DEBT_EXPIRY}, update_modified=False,
 			)
 
 		frappe.db.delete("Loyalty Point Entry", {"invoice": self.name})
+		_pos_next_settle_loyalty_debt(self.customer, self.loyalty_program, self.company)
 		self.set_loyalty_program_tier()
-
-	def _pos_next_find_donor_entry(self, exclude, needed):
-		"""An earn entry with unredeemed capacity, or None."""
-		candidates = frappe.get_all(
-			"Loyalty Point Entry",
-			filters={
-				"customer": self.customer,
-				"loyalty_program": self.loyalty_program,
-				"company": self.company,
-				"loyalty_points": [">", 0],
-				"name": ["not in", exclude or [""]],
-			},
-			fields=["name", "loyalty_points"],
-			order_by="creation asc",
-		)
-		for cand in candidates:
-			used = flt(
-				frappe.db.sql(
-					"""select sum(abs(loyalty_points)) from `tabLoyalty Point Entry`
-					   where redeem_against = %s""",
-					cand.name,
-				)[0][0]
-				or 0
-			)
-			if flt(cand.loyalty_points) - used >= needed:
-				return cand.name
-		return None
 
 	def _pos_next_sync_retained_redemption(self):
 		"""Restore only the points the returns actually restored.

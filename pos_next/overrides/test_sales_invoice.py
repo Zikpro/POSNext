@@ -266,3 +266,66 @@ class TestReturnAfterPointsExpired(TestDeskReturnOfPointsPaidSale):
 	def test_unexpired_points_are_restored_once(self):
 		self.till_return(self.points_paid_sale())
 		self.assertEqual(self.balance(), 10000)  # all 398 back, the sale's earning gone
+
+
+class TestPointsTakenBackByAReturn(LoyaltyRedemptionTestCase):
+	"""P1-2: points a return takes back after they were spent stay owed past the sale's expiry."""
+
+	def setUp(self):
+		super().setUp()
+		frappe.db.set_value("Loyalty Program", self.program, "from_date", add_days(nowdate(), -60))
+		self.customer = frappe.get_doc({  # no points of its own
+			"doctype": "Customer", "customer_name": "_Test P1-2 Customer", "customer_type": "Individual",
+			"customer_group": frappe.db.get_value("Customer Group", {"is_group": 0}, "name"),
+			"territory": frappe.db.get_value("Territory", {"is_group": 0}, "name"),
+			"loyalty_program": self.program,
+		}).insert(ignore_permissions=True).name
+
+	def sale(self, rate, days_ago=0, points=0):
+		return self.invoice(
+			items=[{"item_code": self.item, "qty": 1, "uom": "Nos", "rate": rate, "cost_center": self.cost_center}],
+			posting_date=add_days(nowdate(), -days_ago), set_posting_time=1,
+			redeem_loyalty_points=1 if points else 0, loyalty_points=points,
+		)
+
+	def balance(self, days_ahead=0):
+		from erpnext.accounts.doctype.loyalty_program.loyalty_program import get_loyalty_details
+
+		on = add_days(nowdate(), days_ahead)
+		return (get_loyalty_details(self.customer, self.program, expiry_date=on, company=self.company) or {}).get("loyalty_points") or 0
+
+	def earn_spend_and_return(self):
+		"""S earns 20 (expires in 20 days), T spends them, S is returned today."""
+		from erpnext.accounts.doctype.sales_invoice.sales_invoice import make_sales_return
+
+		s = self.sale(20, days_ago=10)
+		t = self.sale(1, days_ago=8, points=20)  # 0.20 in points; the 0.80 earns nothing
+		ret = make_sales_return(s.name)
+		ret.posting_date, ret.set_posting_time = nowdate(), 1
+		ret.insert()
+		ret.submit()
+		return t
+
+	def test_the_debt_outlasts_the_returned_sale_and_later_earning_pays_it(self):
+		self.earn_spend_and_return()
+		self.assertEqual(self.balance(), -20)
+		self.sale(30)  # earns 30, expiring in 30 days
+		self.assertEqual(self.balance(), 10)
+		self.assertEqual(self.balance(days_ahead=21), 10)  # the returned sale's points expired on day 20
+		self.assertEqual(self.balance(days_ahead=31), 0)  # the 30 and the 20 they paid expire together
+
+	def test_points_the_customer_still_has_carry_what_they_can(self):
+		frappe.get_doc({
+			"doctype": "Loyalty Point Entry", "company": self.company, "loyalty_program": self.program,
+			"loyalty_program_tier": "Base", "customer": self.customer, "invoice_type": "Sales Invoice",
+			"loyalty_points": 15, "purchase_amount": 0, "posting_date": add_days(nowdate(), -10),
+			"expiry_date": add_days(nowdate(), 25),
+		}).insert(ignore_permissions=True)
+		t = self.earn_spend_and_return()
+		self.assertEqual(self.balance(), -5)
+		self.assertEqual(self.balance(days_ahead=21), -5)
+		self.assertEqual(self.balance(days_ahead=26), -5)  # the 15 expired with the 15 they carried
+		rows = frappe.get_all("Loyalty Point Entry", filters={"invoice": t.name, "loyalty_points": ["<", 0]},
+			fields=["loyalty_points", "expiry_date"], order_by="loyalty_points")
+		self.assertEqual([(r.loyalty_points, str(r.expiry_date)) for r in rows],
+			[(-15, add_days(nowdate(), 25)), (-5, "9999-12-31")])
