@@ -640,9 +640,12 @@
 								<span class="text-lg text-gray-900">{{ formatCurrency(monetaryTenderedAmount + loyaltyToRestore) }}</span>
 							</div>
 
-							<!-- Validation message -->
-							<p v-if="monetaryTenderedAmount + loyaltyToRestore > returnTotal + 0.01" class="mt-2 text-xs text-red-600 text-start">
-								{{ __('⚠️ Total exceeds return value') }}
+							<!-- Validation message: the refund must equal the refund due (P2 #6) -->
+							<p v-if="refundMismatch < 0" class="mt-2 text-xs text-red-600 text-start">
+								{{ __('⚠️ Refund is {0} less than the {1} due. Refund the full amount, or tick "Add to Customer Credit Balance".', [formatCurrency(-refundMismatch), formatCurrency(defaultMonetaryRefund)]) }}
+							</p>
+							<p v-else-if="refundMismatch > 0" class="mt-2 text-xs text-red-600 text-start">
+								{{ __('⚠️ Refund is {0} more than the {1} due.', [formatCurrency(refundMismatch), formatCurrency(defaultMonetaryRefund)]) }}
 							</p>
 							<p v-else-if="originalLoyaltyAmount > 0 && loyaltyToRestore > 0" class="mt-2 text-xs text-amber-700 text-start">
 								{{ __('Loyalty points will be automatically restored to the customer. Cash/Card refund is the monetary amount only.') }}
@@ -797,6 +800,7 @@
 </template>
 
 <script setup>
+import { refundDifference } from "@/utils/returnRefund"
 import { useOfflineStatus } from "@/composables/useOfflineStatus"
 import { useToast } from "@/composables/useToast"
 import { getPaymentIcon } from "@/utils/payment"
@@ -1284,15 +1288,6 @@ const returnTotal = computed(() =>
 	),
 )
 
-const totalPaymentAmount = computed(() =>
-	roundCurrency(
-		refundPayments.value.reduce(
-			(sum, payment) => sum + (Number(payment.amount) || 0),
-			0,
-		),
-	),
-)
-
 /**
  * Value being returned as a fraction of the original invoice.
  *
@@ -1417,23 +1412,13 @@ const canCreateReturn = computed(() => {
 	// Credit sale returns and "add to customer credit" returns don't need payment validation
 	if (isOriginalCreditSale.value || addToCustomerCredit.value) return true
 
-	// A fully loyalty-settled return has nothing to refund as money.
-	if (refundableTotal.value <= 0) return true
+	// The refund must equal the money due, not less (silent store credit) or more (P2 #6)
+	if (refundMismatch.value !== 0) return false
 
-	// For all other returns: user can enter amounts up to the refundable cap.
-	// Backend enforces the exact split and write-off. Loyalty auto-fills the gap.
-	const payments = refundPayments.value
-	if (!payments.length) return true // Allow submit with zero rows; backend will handle
-
-	// Each payment row must have a valid mode and non-negative amount
-	const hasValidPayments = payments.every(
-		(payment) => payment.mode_of_payment && Number(payment.amount) >= 0,
+	// Each payment row with an amount must have a method
+	return refundPayments.value.every(
+		(payment) => !(Number(payment.amount) > 0) || payment.mode_of_payment,
 	)
-	if (!hasValidPayments) return false
-
-	// Total must not exceed the refundable cap (backend also enforces this)
-	const cap = isPartiallyPaid.value ? maxRefundableAmount.value : refundableTotal.value
-	return totalPaymentAmount.value <= cap + 0.01 // allow 1p rounding
 })
 
 // Shared filter function to avoid duplicate code
@@ -1605,6 +1590,16 @@ const loyaltyToRestore = computed(() => {
 	)
 	return roundCurrency(cap)
 })
+
+/** Refund entered minus the refund due (P2 #6); anything but 0 blocks the return. */
+const refundMismatch = computed(() =>
+	refundDifference({
+		tendered: monetaryTenderedAmount.value,
+		required: defaultMonetaryRefund.value,
+		toCustomerCredit: addToCustomerCredit.value,
+		creditSale: isOriginalCreditSale.value,
+	}),
+)
 
 
 function removePaymentRow(paymentIndex) {

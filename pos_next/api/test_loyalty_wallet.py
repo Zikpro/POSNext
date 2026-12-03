@@ -193,6 +193,32 @@ class TestApplyLoyaltyShareToReturn(unittest.TestCase):
 		self.assertEqual(doc.write_off_amount, 0)
 
 
+class TestNonLoyaltyReturnRefundsInFull(unittest.TestCase):
+	"""A return of a paid sale without points refunds its whole value, or goes to credit (P2 #6)."""
+
+	def _apply(self, refund, original_outstanding=0, **kwargs):
+		from pos_next.api import invoices
+
+		doc = _FakeReturn(-5.00, [("Cash", -refund)])
+		with patch.object(invoices.frappe.db, "get_value", return_value=original_outstanding), patch.object(
+			invoices, "_loyalty_return_state", return_value=frappe._dict(points=0)
+		), patch.object(invoices.frappe, "throw", side_effect=_raise_runtime_error):
+			return invoices._apply_loyalty_share_to_return(doc, requested_refund=refund, **kwargs)
+
+	def test_a_smaller_refund_is_refused(self):
+		for refund in (2.00, 0):
+			with self.subTest(refund=refund), self.assertRaises(RuntimeError):
+				self._apply(refund)
+
+	def test_the_full_refund_or_customer_credit_is_accepted(self):
+		self.assertEqual(self._apply(5.00), 0.0)
+		self.assertEqual(self._apply(4.99), 0.0)  # 1p rounding
+		self.assertEqual(self._apply(0, add_to_customer_balance=True), 0.0)
+
+	def test_a_partly_paid_sale_is_left_to_the_dialog(self):
+		self.assertEqual(self._apply(2.00, original_outstanding=3.00), 0.0)
+
+
 class TestGetOrCreateWalletReturnShape(unittest.TestCase):
 	"""Callers subscript the result, so a newly created wallet must look like an existing one."""
 

@@ -2268,6 +2268,27 @@ def _loyalty_return_state(original, exclude_return=None):
     )
 
 
+def _require_full_refund(invoice_doc, requested_refund, add_to_customer_balance, return_total, tolerance):
+    """A return of a fully paid sale without points refunds its whole value as money,
+    unless the cashier chose customer credit. Less would silently become store credit (P2 #6).
+    Partly paid and credit sales are left to the return dialog, which knows their share."""
+    if requested_refund is None or add_to_customer_balance:
+        return
+    if flt(frappe.db.get_value("Sales Invoice", invoice_doc.return_against, "outstanding_amount")) > 0:
+        return
+    if abs(flt(requested_refund) - return_total) > 2 * tolerance + 1e-9:  # 1p, like the dialog
+        frappe.throw(
+            _(
+                "Refund {0} must equal the return value {1}. Refund the full amount, "
+                "or choose Add to Customer Credit Balance."
+            ).format(
+                frappe.format_value(requested_refund, {"fieldtype": "Currency"}),
+                frappe.format_value(return_total, {"fieldtype": "Currency"}),
+            ),
+            title=_("Refund Does Not Match"),
+        )
+
+
 def _apply_loyalty_share_to_return(
     invoice_doc, pos_profile=None, add_to_customer_balance=False, requested_refund=None
 ):
@@ -2337,6 +2358,7 @@ def _apply_loyalty_share_to_return(
     )
     state = _loyalty_return_state(original, exclude_return=invoice_doc.name) if original else None
     if not (state and state.points):
+        _require_full_refund(invoice_doc, requested_refund, add_to_customer_balance, return_total, tolerance)
         return 0.0
 
     rows = invoice_doc.get("payments") or []
