@@ -941,27 +941,23 @@ def cancel_credit_journal_entries(invoice_name):
 	)
 
 	cancelled_count = 0
+	# Not swallowed: a journal entry left standing keeps the customer's credit spent
+	# on a cancelled sale, so a failure stops the cancellation instead (P2 #4c).
 	for journal_entry_name in linked_journal_entries:
-		try:
-			je_doc = frappe.get_doc("Journal Entry", journal_entry_name)
+		je_doc = frappe.get_doc("Journal Entry", journal_entry_name)
 
-			# Verify it references this invoice
-			has_reference = any(
-				d.reference_type == "Sales Invoice" and d.reference_name == invoice_name
-				for d in je_doc.accounts
-			)
+		# Verify it references this invoice
+		has_reference = any(
+			d.reference_type == "Sales Invoice" and d.reference_name == invoice_name
+			for d in je_doc.accounts
+		)
 
-			if not has_reference:
-				continue
+		if not has_reference:
+			continue
 
-			je_doc.flags.ignore_permissions = True
-			je_doc.cancel()
-			cancelled_count += 1
-		except Exception as e:
-			frappe.log_error(
-				f"Failed to cancel Journal Entry {journal_entry_name}: {str(e)}",
-				"Credit Sale JE Cancellation"
-			)
+		je_doc.flags.ignore_permissions = True
+		je_doc.cancel()
+		cancelled_count += 1
 
 	if cancelled_count > 0:
 		frappe.msgprint(

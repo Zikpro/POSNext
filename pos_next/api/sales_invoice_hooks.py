@@ -7,7 +7,6 @@ Event handlers for Sales Invoice document events
 """
 
 import frappe
-from frappe import _
 from frappe.utils import cint
 
 
@@ -156,17 +155,7 @@ def before_cancel(doc, method=None):
 
 		cancel_return_credit_settlement(doc.name)
 
-	try:
-		from pos_next.api.credit_sales import cancel_credit_journal_entries
-		cancel_credit_journal_entries(doc.name)
-	except Exception as e:
-		frappe.log_error(
-			title="Credit Sale JE Cancellation Error",
-			message=f"Invoice: {doc.name}, Error: {str(e)}\n{frappe.get_traceback()}"
-		)
-		# Don't block invoice cancellation if JE cancellation fails
-		frappe.msgprint(
-			_("Warning: Some credit journal entries may not have been cancelled. Please check manually."),
-			alert=True,
-			indicator="orange"
-		)
+	# Not swallowed either: the credit this sale used must come back with it (P2 #4c).
+	from pos_next.api.credit_sales import cancel_credit_journal_entries
+
+	cancel_credit_journal_entries(doc.name)

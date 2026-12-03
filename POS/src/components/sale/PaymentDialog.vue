@@ -1084,6 +1084,7 @@ import {
 	floorCurrency,
 	formatCurrency as formatCurrencyUtil,
 	getCurrencySymbol,
+	pointsForAmount,
 	roundCurrency,
 } from "@/utils/currency"
 import { getPaymentIcon } from "@/utils/payment"
@@ -2301,9 +2302,7 @@ if (method.mode_of_payment === "Redeem Points") {
 	const conversionFactor =
 		Number(walletInfo.value.conversion_factor || 1)
 
-	loyaltyPointsToRedeem.value = Math.floor(
-		amt / conversionFactor
-	)
+	loyaltyPointsToRedeem.value = pointsForAmount(amt, conversionFactor)
 	log.debug(
 		"[PaymentDialog] Loyalty points redeemed:",
 		loyaltyPointsToRedeem.value

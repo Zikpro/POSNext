@@ -221,6 +221,11 @@ export function floorCurrency(value) {
 	return Math.floor(_scaled(value, p)) / 10 ** p
 }
 
+/** Whole loyalty points an amount needs; float error never costs a point (£0.29 is 29, not 28). */
+export function pointsForAmount(amount, conversionFactor) {
+	return Math.floor(Number((Number(amount || 0) / conversionFactor).toFixed(6)))
+}
+
 /** Round using system float precision */
 export function roundFloat(value) {
 	return round(value, settings.float)

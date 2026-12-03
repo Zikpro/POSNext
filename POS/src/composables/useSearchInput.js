@@ -31,6 +31,9 @@ function saveScannerSettings(scanner, autoAdd) {
 /** A scanner types the whole barcode within milliseconds of its F4 prefix (P1-10). */
 const SCAN_KEY_GAP_MS = 200
 
+/** Longest gap between characters a scanner leaves; a person typing leaves more (P2 #10). */
+const SCANNER_CHAR_GAP_MS = 50
+
 /**
  * Composable for search input, barcode scanning, and auto-add logic.
  *
@@ -68,6 +71,8 @@ export function useSearchInput({ itemStore, onItemFound, isAnyDialogOpen }) {
 
 	// --- Internal (non-reactive) ---
 	let autoSearchTimer = null
+	let lastInputAt = 0
+	let typedByHand = false
 	let scanErrorId = 0
 	/** @type {{barcode: string, timer: ReturnType<typeof setTimeout>|null}|null} */
 	let heldScan = null
@@ -246,12 +251,18 @@ export function useSearchInput({ itemStore, onItemFound, isAnyDialogOpen }) {
 			return
 		}
 
+		// Typed by hand if any character came slower than a scanner sends them
+		const now = Date.now()
+		typedByHand = itemStore.searchTerm ? typedByHand || now - lastInputAt > SCANNER_CHAR_GAP_MS : false
+		lastInputAt = now
+
 		itemStore.setSearchTerm(value)
 
 		clearAutoSearchTimer()
 
-		// Auto-add: after user stops typing for 500 ms, trigger barcode search
-		if (autoAddEnabled.value && value.trim().length > 0) {
+		// Auto-add: 500 ms after scanner-speed input stops, look the barcode up.
+		// Typed text stays a search: no auto-add, banner or beep (P2 #10).
+		if (autoAddEnabled.value && !typedByHand && value.trim().length > 0) {
 			autoSearchTimer = setTimeout(() => {
 				const barcode = searchInputRef.value?.value?.trim() || itemStore.searchTerm?.trim()
 				if (barcode) {

@@ -60,6 +60,7 @@ function mountSearch({
 						id: "item-search",
 						ref: api.searchInputRef,
 						onKeydown: api.handleKeyDown,
+						onInput: api.handleSearchInput,
 					}),
 					h("input", { id: "customer-search" }),
 				])
@@ -612,5 +613,39 @@ describe("unknown-barcode beep", () => {
 			kind: "not_found",
 			barcode: "999000111",
 		})
+	})
+})
+
+describe("Auto-Add on typed text (P2 #10)", () => {
+	const NOT_FOUND_LOOKUP = () => vi.fn().mockRejectedValue(NOT_FOUND)
+
+	/** Puts text in the search bar one character at a time, gapMs apart. */
+	async function enter(text, gapMs) {
+		for (const ch of text) {
+			searchInput.value += ch
+			searchInput.dispatchEvent(new Event("input"))
+			await vi.advanceTimersByTimeAsync(gapMs)
+		}
+	}
+
+	beforeEach(() => {
+		vi.useFakeTimers()
+		localStorage.setItem(SCANNER_SETTINGS_KEY, JSON.stringify({ scanner: true, autoAdd: true }))
+		mountSearch({ searchByBarcode: NOT_FOUND_LOOKUP() })
+	})
+
+	it("leaves text typed by hand as a search: no lookup, banner or wipe", async () => {
+		await enter("choc", 150)
+		await vi.advanceTimersByTimeAsync(1000)
+		expect(itemStore.searchByBarcode).not.toHaveBeenCalled()
+		expect(api.scanError.value).toBeNull()
+		expect(searchInput.value).toBe("choc")
+	})
+
+	it("still looks up scanner-speed input after the pause", async () => {
+		await enter("5012345678900", 5)
+		await vi.advanceTimersByTimeAsync(600)
+		await flushPromises()
+		expect(itemStore.searchByBarcode).toHaveBeenCalledWith("5012345678900")
 	})
 })

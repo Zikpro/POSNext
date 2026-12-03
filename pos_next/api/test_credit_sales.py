@@ -106,6 +106,20 @@ class TestCreditSales(unittest.TestCase):
 				credit_sales._create_payment_entry_from_advance(invoice_doc, "PE-0001", 25)
 
 
+class TestCreditJournalCancel(unittest.TestCase):
+	def test_a_journal_entry_that_cannot_be_cancelled_stops_the_cancel(self):
+		# Swallowed, the sale was cancelled while its credit stayed spent (P2 #4c).
+		je = SimpleNamespace(
+			accounts=[SimpleNamespace(reference_type="Sales Invoice", reference_name="SINV-1")],
+			flags=SimpleNamespace(),
+			cancel=Mock(side_effect=frappe.ValidationError("period closed")),
+		)
+		with patch("pos_next.api.credit_sales.frappe.get_all", return_value=["JE-1"]), \
+			patch("pos_next.api.credit_sales.frappe.get_doc", return_value=je), \
+			self.assertRaises(frappe.ValidationError):
+			credit_sales.cancel_credit_journal_entries("SINV-1")
+
+
 class TestCreditMethodsAreNotOpenToHTTP(IntegrationTestCase):
 	"""P0-3: the credit journal methods are internal; no logged-in user may call them over HTTP."""
 

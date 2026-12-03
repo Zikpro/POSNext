@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { ceilCurrency, floorCurrency } from "../currency"
+import { ceilCurrency, floorCurrency, pointsForAmount } from "../currency"
 
 // Discounted prices round UP and discount amounts round DOWN, so a discount is never
 // more than entered or allowed (not even a fraction of a penny).
@@ -15,5 +15,18 @@ describe("ceilCurrency / floorCurrency", () => {
 		expect(ceilCurrency(4.05)).toBe(4.05)
 		expect(floorCurrency(0.1 + 0.2)).toBe(0.3) // 0.30000000000000004
 		expect(floorCurrency(2.24)).toBe(2.24)
+	})
+})
+
+describe("pointsForAmount", () => {
+	it("never loses a point to float error (P2 #1)", () => {
+		for (let pence = 1; pence <= 1000; pence++) {
+			expect(pointsForAmount(pence / 100, 0.01)).toBe(pence)
+		}
+	})
+
+	it("still drops a part point", () => {
+		expect(pointsForAmount(0.29, 0.02)).toBe(14)
+		expect(pointsForAmount(5, 1)).toBe(5)
 	})
 })
