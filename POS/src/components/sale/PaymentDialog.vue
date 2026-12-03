@@ -1385,6 +1385,7 @@ const customerCreditResource = createResource({
 	onError(error) {
 		log.error("[PaymentDialog] Error loading customer credit:", error)
 		customerCredit.value = []
+		showWarning(__("Could not load the customer's credit. Close and reopen payment to try again."))
 		// Note: loadingCredit is managed by customerBalanceResource since it provides the net_balance for UI
 	},
 })
@@ -1412,6 +1413,7 @@ const customerBalanceResource = createResource({
 	},
 	onError(error) {
 		log.error("[PaymentDialog] Error loading customer balance:", error)
+		showWarning(__("Could not load the customer's balance. Close and reopen payment to try again."))
 		customerBalance.value = {
 			total_outstanding: 0,
 			total_credit: 0,

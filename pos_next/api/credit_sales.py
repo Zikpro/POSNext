@@ -307,11 +307,7 @@ def get_customer_balance(customer, company=None):
 			title="Customer Balance Error",
 			message=f"Customer: {customer}, Company: {company}, Error: {str(e)}\n{frappe.get_traceback()}"
 		)
-		return {
-			"total_outstanding": 0.0,
-			"total_credit": 0.0,
-			"net_balance": 0.0
-		}
+		raise  # never report £0 credit for a lookup that failed (P2 #4a)
 
 
 def check_credit_sale_enabled(pos_profile):

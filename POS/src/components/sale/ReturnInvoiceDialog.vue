@@ -628,7 +628,7 @@
 								<div>
 									<span class="text-amber-900 font-medium">{{ __('Loyalty Points Restored:') }}</span>
 									<span v-if="loyaltyPointsRestored" class="block text-xs text-amber-700">
-										{{ loyaltyPointsRestored }} {{ __('points') }} @ £{{ __('0.01') }}/pt
+										{{ loyaltyPointsRestored }} {{ __('points') }} @ {{ formatCurrency(loyaltyPointRate) }}/pt
 									</span>
 								</div>
 								<span class="font-bold text-amber-900">{{ formatCurrency(loyaltyToRestore) }}</span>
@@ -1323,6 +1323,12 @@ const originalLoyaltyAmount = computed(() => {
 	return restorable === undefined || restorable === null
 		? redeemedLoyaltyAmount.value
 		: Math.abs(Number(restorable) || 0)
+})
+
+/** Value of one point, as redeemed on the original sale (P2 #3). */
+const loyaltyPointRate = computed(() => {
+	const points = Math.abs(Number(originalInvoice.value?.loyalty_points) || 0)
+	return points ? redeemedLoyaltyAmount.value / points : 0
 })
 
 /** Loyalty points handed back to the customer for this return. */
