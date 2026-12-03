@@ -6,6 +6,31 @@ import { playBarcodeErrorBeep, unlockBarcodeBeep } from "@/utils/barcodeBeep"
 /** exc_type the barcode API raises when no item matches the barcode. */
 const BARCODE_NOT_FOUND = "BarcodeNotFoundError"
 
+/** Device-level: the scanner and Auto-Add switches survive POS reloads (P1-11). */
+const SCANNER_SETTINGS_KEY = "pos_scanner_settings"
+
+/** Saved switches; anything missing or unreadable counts as off. */
+function loadScannerSettings() {
+	try {
+		const saved = JSON.parse(localStorage.getItem(SCANNER_SETTINGS_KEY))
+		const autoAdd = saved?.autoAdd === true
+		return { scanner: saved?.scanner === true || autoAdd, autoAdd }
+	} catch {
+		return { scanner: false, autoAdd: false }
+	}
+}
+
+function saveScannerSettings(scanner, autoAdd) {
+	try {
+		localStorage.setItem(SCANNER_SETTINGS_KEY, JSON.stringify({ scanner, autoAdd }))
+	} catch {
+		// Private mode or full storage: the switches just reset on the next load
+	}
+}
+
+/** A scanner types the whole barcode within milliseconds of its F4 prefix (P1-10). */
+const SCAN_KEY_GAP_MS = 200
+
 /**
  * Composable for search input, barcode scanning, and auto-add logic.
  *
@@ -35,14 +60,17 @@ const BARCODE_NOT_FOUND = "BarcodeNotFoundError"
 export function useSearchInput({ itemStore, onItemFound, isAnyDialogOpen }) {
 	// --- Reactive state (exposed) ---
 	const searchInputRef = ref(null)
-	const scannerEnabled = ref(false)
-	const autoAddEnabled = ref(false)
+	const saved = loadScannerSettings()
+	const scannerEnabled = ref(saved.scanner)
+	const autoAddEnabled = ref(saved.autoAdd)
 	/** @type {import('vue').Ref<{id: number, kind: 'not_found'|'failed', barcode: string, reason: string, count: number}|null>} */
 	const scanError = ref(null)
 
 	// --- Internal (non-reactive) ---
 	let autoSearchTimer = null
 	let scanErrorId = 0
+	/** @type {{barcode: string, timer: ReturnType<typeof setTimeout>|null}|null} */
+	let heldScan = null
 	const barcodeQueue = new QueuedMutex({ timeout: 10000, name: "BarcodeSearch" })
 
 	// ---- Timer helpers ----
@@ -78,10 +106,15 @@ export function useSearchInput({ itemStore, onItemFound, isAnyDialogOpen }) {
 	 * Scanners set up with an F4 prefix send F4 before the barcode. F4 moves the
 	 * cursor to an empty search bar wherever it was, synchronously, because the
 	 * barcode keys follow within milliseconds. Alt+F4 and other modified presses
-	 * are left alone. While a dialog or overlay is open F4 does nothing, so a
-	 * scan cannot reach the cart behind it.
+	 * are left alone. While a dialog or overlay is open the scan is held back
+	 * (holdScanKey), so it can neither reach the cart behind it nor be typed into
+	 * the dialog, e.g. as a quantity (P1-10).
 	 */
 	function handleGlobalKeyDown(event) {
+		if (heldScan) {
+			holdScanKey(event)
+			return
+		}
 		if (event.key !== "F4" || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) {
 			return
 		}
@@ -89,12 +122,53 @@ export function useSearchInput({ itemStore, onItemFound, isAnyDialogOpen }) {
 		event.preventDefault()
 
 		const input = searchInputRef.value
-		if (isAnyDialogOpen?.value || !isSearchInputReachable(input)) return
+		if (isAnyDialogOpen?.value || !isSearchInputReachable(input)) {
+			heldScan = { barcode: "", timer: null }
+			restartHeldScanTimer()
+			return
+		}
 
 		clearAutoSearchTimer()
 		itemStore.clearSearch()
 		input.value = ""
 		input.focus()
+	}
+
+	/**
+	 * Swallow the keys of a scan made while a dialog is open: the barcode characters
+	 * and its Enter never reach the focused field. Ends on Enter, on any other key, or
+	 * after a pause no scanner makes; a held barcode is reported, never added.
+	 */
+	function holdScanKey(event) {
+		const typed = event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey
+		if (!typed && event.key !== "Enter" && event.key !== "Shift") {
+			endHeldScan()
+			return
+		}
+		event.preventDefault()
+		event.stopImmediatePropagation()
+		if (event.key === "Enter") {
+			endHeldScan()
+		} else if (typed) {
+			heldScan.barcode += event.key
+			restartHeldScanTimer()
+		}
+	}
+
+	function restartHeldScanTimer() {
+		clearTimeout(heldScan.timer)
+		heldScan.timer = setTimeout(endHeldScan, SCAN_KEY_GAP_MS)
+	}
+
+	function endHeldScan() {
+		if (!heldScan) return
+		clearTimeout(heldScan.timer)
+		const { barcode } = heldScan
+		heldScan = null
+		if (barcode) {
+			showScanError("failed", barcode, __("It was scanned while a window was open, so it was not added. Close the window and scan it again."))
+			playBarcodeErrorBeep()
+		}
 	}
 
 	// ---- Scan error message ----
@@ -276,18 +350,29 @@ export function useSearchInput({ itemStore, onItemFound, isAnyDialogOpen }) {
 		}
 	})
 
+	// Saved at once, so closing the till right after a toggle keeps it
+	const stopSettingsWatcher = watch(
+		[scannerEnabled, autoAddEnabled],
+		([scanner, autoAdd]) => saveScannerSettings(scanner, autoAdd),
+		{ flush: "sync" },
+	)
+
 	// ---- Global F4 listener ----
 	// Capture phase, so F4 is handled before any focused field sees it
 	onMounted(() => {
 		window.addEventListener("keydown", handleGlobalKeyDown, true)
 		unlockBarcodeBeep()
+		if (scannerEnabled.value) focusSearchInput()
 	})
 
 	// ---- Cleanup ----
 	function cleanup() {
 		clearAutoSearchTimer()
 		clearScanError()
+		if (heldScan) clearTimeout(heldScan.timer)
+		heldScan = null
 		stopDialogWatcher()
+		stopSettingsWatcher()
 		window.removeEventListener("keydown", handleGlobalKeyDown, true)
 	}
 

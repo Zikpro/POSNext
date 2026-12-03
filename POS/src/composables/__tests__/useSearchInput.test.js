@@ -9,7 +9,7 @@ import {
 	it,
 	vi,
 } from "vitest"
-import { defineComponent, h, ref } from "vue"
+import { defineComponent, h, nextTick, ref } from "vue"
 import {
 	BEEP_MIN_INTERVAL_MS,
 	resetBarcodeBeepForTests,
@@ -20,6 +20,8 @@ beforeAll(() => {
 	globalThis.__ = (text, args = []) =>
 		text.replace(/\{(\d+)\}/g, (_, i) => args[i])
 })
+
+const SCANNER_SETTINGS_KEY = "pos_scanner_settings"
 
 const NOT_FOUND = Object.assign(new Error("not found"), {
 	exc_type: "BarcodeNotFoundError",
@@ -102,6 +104,7 @@ afterEach(() => {
 	wrapper = null
 	vi.useRealTimers()
 	document.elementFromPoint = undefined
+	localStorage.removeItem(SCANNER_SETTINGS_KEY)
 })
 
 describe("F4 scanner prefix", () => {
@@ -394,6 +397,141 @@ function installFakeAudio(state = "running") {
 	}
 	return contexts
 }
+
+describe("a scan while a dialog is open (P1-10)", () => {
+	let enterInDialog
+
+	beforeEach(() => {
+		vi.useFakeTimers()
+		mountSearch({ isAnyDialogOpen: ref(true) })
+		otherInput.value = "1" // e.g. the unit dialog's quantity, focused and selected
+		enterInDialog = vi.fn()
+		otherInput.addEventListener("keydown", (event) => event.key === "Enter" && enterInDialog())
+		otherInput.focus()
+	})
+
+	/** Keys as a browser delivers them: a key types only if its keydown was not prevented. */
+	function type(target, text) {
+		for (const key of text) {
+			if (!pressKey(target, key).defaultPrevented) {
+				target.value += key
+				target.dispatchEvent(new Event("input", { bubbles: true }))
+			}
+		}
+	}
+
+	it("is not typed into the focused field and does not confirm the dialog", () => {
+		pressKey(otherInput, "F4")
+		type(otherInput, "5012345678900")
+		pressKey(otherInput, "Enter")
+
+		expect(otherInput.value).toBe("1")
+		expect(enterInDialog).not.toHaveBeenCalled()
+		expect(itemStore.searchByBarcode).not.toHaveBeenCalled()
+		expect(onItemFound).not.toHaveBeenCalled()
+		expect(api.scanError.value).toMatchObject({ kind: "failed", barcode: "5012345678900" })
+		expect(api.scanError.value.reason).toContain("window was open")
+	})
+
+	it("is reported once the scanner pauses, if it sends no Enter", () => {
+		pressKey(otherInput, "F4")
+		type(otherInput, "5012345678900")
+		vi.advanceTimersByTime(250)
+
+		expect(otherInput.value).toBe("1")
+		expect(api.scanError.value).toMatchObject({ barcode: "5012345678900" })
+	})
+
+	it("leaves typing in the dialog alone", () => {
+		otherInput.value = ""
+		type(otherInput, "12")
+		const enter = pressKey(otherInput, "Enter")
+
+		expect(otherInput.value).toBe("12")
+		expect(enter.defaultPrevented).toBe(false)
+		expect(enterInDialog).toHaveBeenCalled()
+	})
+
+	it("does not hold back keys typed after a lone F4", () => {
+		pressKey(otherInput, "F4")
+		vi.advanceTimersByTime(250)
+		otherInput.value = ""
+		type(otherInput, "3")
+
+		expect(otherInput.value).toBe("3")
+		expect(api.scanError.value).toBeNull()
+	})
+
+	it("scans normally again once the dialog has closed", async () => {
+		wrapper.unmount()
+		mountSearch()
+		itemStore.searchByBarcode.mockResolvedValue({ item_code: "APPLE" })
+		pressKey(otherInput, "F4")
+		await scan("5012345678900")
+
+		expect(onItemFound).toHaveBeenCalledWith({ item_code: "APPLE" }, false)
+	})
+})
+
+describe("scanner and Auto-Add switches are remembered (P1-11)", () => {
+	function reload() {
+		wrapper.unmount()
+		mountSearch()
+	}
+
+	it("Auto-Add (and the scanner it needs) stays on after the POS reloads", () => {
+		mountSearch()
+		api.toggleAutoAdd()
+		reload()
+
+		expect(api.autoAddEnabled.value).toBe(true)
+		expect(api.scannerEnabled.value).toBe(true)
+	})
+
+	it("the scanner alone stays on", () => {
+		mountSearch()
+		api.toggleBarcodeScanner()
+		api.toggleAutoAdd() // scanner on, Auto-Add off
+		reload()
+
+		expect(api.scannerEnabled.value).toBe(true)
+		expect(api.autoAddEnabled.value).toBe(false)
+	})
+
+	it("switching them off is remembered too", () => {
+		mountSearch()
+		api.toggleAutoAdd()
+		api.toggleBarcodeScanner()
+		reload()
+
+		expect(api.scannerEnabled.value).toBe(false)
+		expect(api.autoAddEnabled.value).toBe(false)
+	})
+
+	it.each([
+		["nothing saved", null],
+		["unreadable", "{not json"],
+		["wrong types", '{"scanner":"yes","autoAdd":1}'],
+	])("starts with both off when the saved value is %s", (_name, value) => {
+		if (value !== null) localStorage.setItem(SCANNER_SETTINGS_KEY, value)
+		mountSearch()
+
+		expect(api.scannerEnabled.value).toBe(false)
+		expect(api.autoAddEnabled.value).toBe(false)
+	})
+
+	it("still switches when storage is unavailable", async () => {
+		const setItem = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+			throw new Error("QuotaExceededError")
+		})
+		mountSearch()
+		api.toggleAutoAdd()
+		await nextTick()
+
+		expect(api.autoAddEnabled.value).toBe(true)
+		setItem.mockRestore()
+	})
+})
 
 describe("unknown-barcode beep", () => {
 	let contexts

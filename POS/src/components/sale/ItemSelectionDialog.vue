@@ -616,6 +616,7 @@ function confirm() {
 		// Parent can keep dialog open by switching mode (variant → UOM)
 		const option = { ...selectedOption.value }
 		if (props.mode === "uom") {
+			validateQuantity() // Enter confirms without the field's blur check
 			if (isWeighedQuantity.value && !(Number(quantity.value) > 0)) {
 				weightHint.value = __("Enter the weight before adding the item.")
 				return
