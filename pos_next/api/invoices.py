@@ -2208,7 +2208,7 @@ def _build_item_tax_map(taxes: list) -> dict:
 LOYALTY_MODE_OF_PAYMENT = "Redeem Points"
 
 
-def _loyalty_return_state(original, exclude_return=None):
+def _loyalty_return_state(original, exclude_return=None, for_update=False):
     """Loyalty and money position of an original invoice across its returns.
 
     Each return records the points it restored on itself (negative
@@ -2229,10 +2229,13 @@ def _loyalty_return_state(original, exclude_return=None):
     filters = {"docstatus": 1, "is_return": 1, "return_against": original.get("name")}
     if exclude_return:
         filters["name"] = ["!=", exclude_return]
-    returns = frappe.get_all(
+    # for_update: a locking read sees returns committed after this transaction began (P2 #5)
+    returns = frappe.db.get_values(
         "Sales Invoice",
-        filters=filters,
-        fields=["grand_total", "loyalty_points", "loyalty_redemption_account"],
+        filters,
+        ["grand_total", "loyalty_points", "loyalty_redemption_account"],
+        as_dict=True,
+        for_update=for_update,
     )
 
     returned_value = 0.0
@@ -2355,8 +2358,9 @@ def _apply_loyalty_share_to_return(
             "loyalty_redemption_account", "loyalty_redemption_cost_center",
         ],
         as_dict=True,
+        for_update=True,  # one return of a sale at a time, or both could refund the same money (P2 #5)
     )
-    state = _loyalty_return_state(original, exclude_return=invoice_doc.name) if original else None
+    state = _loyalty_return_state(original, exclude_return=invoice_doc.name, for_update=True) if original else None
     if not (state and state.points):
         _require_full_refund(invoice_doc, requested_refund, add_to_customer_balance, return_total, tolerance)
         return 0.0

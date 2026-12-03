@@ -103,7 +103,7 @@ ORIGINAL = frappe._dict(
 class TestLoyaltyReturnState(unittest.TestCase):
 	"""Points restored per return are read from the return's own record, legacy returns stay proportional."""
 
-	@patch("pos_next.api.invoices.frappe.get_all")
+	@patch("pos_next.api.invoices.frappe.db.get_values")
 	def test_recorded_and_legacy_returns(self, get_all):
 		from pos_next.api.invoices import _loyalty_return_state
 
@@ -117,7 +117,7 @@ class TestLoyaltyReturnState(unittest.TestCase):
 		self.assertEqual(state.restorable_points, 2000 - 1033)
 		self.assertAlmostEqual(state.monetary_refundable, round(11.43 - (17.96 - 10.33), 2))
 
-	@patch("pos_next.api.invoices.frappe.get_all", return_value=[])
+	@patch("pos_next.api.invoices.frappe.db.get_values", return_value=[])
 	def test_non_loyalty_invoice(self, _get_all):
 		from pos_next.api.invoices import _loyalty_return_state
 
