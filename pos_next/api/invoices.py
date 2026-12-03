@@ -1380,7 +1380,7 @@ def submit_invoice(invoice=None, data=None):
             "Company",
             invoice_doc.company,
             "cost_center"
-        ) or "Main - ZP"
+        )
 
         # Invoice level
         if not invoice_doc.get("cost_center"):
