@@ -112,7 +112,7 @@ def process_loyalty_to_wallet(doc, method=None):
 		# Create wallet transaction
 		from pos_next.pos_next.doctype.wallet_transaction.wallet_transaction import _create_wallet_credit
 
-		transaction = _create_wallet_credit(
+		_create_wallet_credit(
 			wallet=wallet.name,
 			amount=credit_amount,
 			source_type="Loyalty Program",

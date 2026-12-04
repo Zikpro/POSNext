@@ -11,7 +11,7 @@ Handles credit sale operations including:
 
 import frappe
 from frappe import _
-from frappe.utils import flt, nowdate, today, cint, get_datetime
+from frappe.utils import flt, today, cint
 
 
 def _wallet_credited_amounts(return_invoices):

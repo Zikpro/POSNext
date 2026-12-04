@@ -23,7 +23,7 @@ def build_pos_frontend():
 			print(f"⚠️  POS directory not found at {pos_dir}, skipping frontend build")
 			return
 
-		print(f"\n🔨 Building POS Next frontend assets...")
+		print("\n🔨 Building POS Next frontend assets...")
 		print(f"   Running: cd {pos_dir} && yarn build")
 
 		# Run yarn build in the POS directory

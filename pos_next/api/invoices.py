@@ -7,9 +7,8 @@ import json
 from functools import lru_cache
 import frappe
 from frappe import _
-from frappe.utils import flt, cint, nowdate, nowtime, get_datetime, cstr
-from erpnext.stock.doctype.batch.batch import get_batch_qty, get_batch_no
-from erpnext.accounts.doctype.sales_invoice.sales_invoice import get_bank_cash_account
+from frappe.utils import flt, cint, nowdate, cstr
+from erpnext.stock.doctype.batch.batch import get_batch_qty
 
 
 # ==========================================
@@ -1034,7 +1033,7 @@ def update_invoice(data):
         invoice_doc.save()
 
         return invoice_doc.as_dict()
-    except Exception as e:
+    except Exception:
         frappe.log_error(frappe.get_traceback(), "Update Invoice Error")
         raise
 
@@ -1648,7 +1647,7 @@ def submit_invoice(invoice=None, data=None):
 
         return result
 
-    except Exception as e:
+    except Exception:
         frappe.log_error(frappe.get_traceback(), "Submit Invoice Error")
         raise
 
