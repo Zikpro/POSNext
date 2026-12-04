@@ -861,12 +861,8 @@ const originalInvoice = ref(null)
 const preparedReturnDoc = ref(null)
 const returnItems = ref([])
 const returnReason = ref("")
-// The sale screen uses this Mode of Payment to trigger loyalty redemption, but
-// loyalty is recorded in loyalty_amount and Loyalty Point Entry rows - never as a
-// Sales Invoice Payment row. Offering it as a refund mode would post real money to
-// that mode's account, so it is excluded everywhere below. Same constant as the
-// sale path (PaymentDialog.vue loyaltyMethodName) and the backend
-// (LOYALTY_MODE_OF_PAYMENT in pos_next/api/invoices.py).
+// Loyalty is never a payment row, so this mode is never offered for refunds
+// (same constant as PaymentDialog.vue and LOYALTY_MODE_OF_PAYMENT in api/invoices.py).
 const LOYALTY_MODE_OF_PAYMENT = "Redeem Points"
 
 const paymentMethods = ref([])
@@ -1288,16 +1284,7 @@ const returnTotal = computed(() =>
 	),
 )
 
-/**
- * Value being returned as a fraction of the original invoice.
- *
- * A ratio of the two grand totals, on one consistent basis: both already
- * include discounts and taxes, so it needs no adjustment and carries no
- * double-count risk. Value rather than quantity, so returning the cheap line
- * of a mixed-price basket restores only its own share. Mirrors
- * _loyalty_share_for_return() in pos_next/api/invoices.py, which is
- * authoritative - this is for display and for seeding the tender.
- */
+/** Value returned as a fraction of the original's grand total (display; the backend decides). */
 const returnedValueFraction = computed(() => {
 	const originalTotal = Math.abs(
 		Number(originalInvoice.value?.grand_total) || 0,
@@ -1312,11 +1299,7 @@ const redeemedLoyaltyAmount = computed(() => {
 	return Math.abs(Number(originalInvoice.value?.loyalty_amount) || 0)
 })
 
-/**
- * Maximum loyalty that can be restored for this return: the redeemed loyalty
- * less what earlier returns already restored (sent by the backend). The actual
- * restoration is capped by the remaining return value after monetary refund.
- */
+/** Most loyalty this return can restore: redeemed loyalty less what earlier returns restored. */
 const originalLoyaltyAmount = computed(() => {
 	if (!redeemedLoyaltyAmount.value) return 0
 	const restorable = originalInvoice.value?.loyalty_restorable_amount
@@ -1339,11 +1322,7 @@ const loyaltyPointsRestored = computed(() => {
 	return Math.floor((loyaltyToRestore.value * points) / redeemedLoyaltyAmount.value + 1e-6)
 })
 
-/**
- * Money actually paid on the original, excluding the loyalty-settled share.
- * paid_amount includes loyalty_amount (core adds it in calculate_paid_amount),
- * which would otherwise inflate the refundable cap on a partially-paid sale.
- */
+/** Money paid on the original, without the loyalty share (paid_amount includes loyalty_amount). */
 const originalMonetaryPaid = computed(() => {
 	const loyaltyAmount = Number(originalInvoice.value?.redeem_loyalty_points)
 		? Math.abs(Number(originalInvoice.value?.loyalty_amount) || 0)
@@ -1351,22 +1330,14 @@ const originalMonetaryPaid = computed(() => {
 	return Math.max(0, roundCurrency(originalPaidAmount.value - loyaltyAmount))
 })
 
-/**
- * Maximum monetary refund the cashier can enter: the return value, and never
- * more than the original still has refundable as money after earlier returns
- * (sent by the backend, which enforces the same limit). Loyalty fills the gap.
- */
+/** Most money that can be refunded: the return value, capped by what is still refundable. */
 const refundableTotal = computed(() => {
 	const refundable = originalInvoice.value?.monetary_refundable_amount
 	if (refundable === undefined || refundable === null) return returnTotal.value
 	return roundCurrency(Math.min(returnTotal.value, Math.abs(Number(refundable) || 0)))
 })
 
-/**
- * Default money refund: the original payment split applied to the value being
- * returned (e.g. a £100 sale paid £80 money + £20 points refunds £40 money and
- * restores £10 of points when £50 is returned). The cashier may edit it.
- */
+/** Default money refund: the original's money/points split applied to the returned value. */
 const defaultMonetaryRefund = computed(() => {
 	const grandTotal = Math.abs(Number(originalInvoice.value?.grand_total) || 0)
 	const loyaltyShare = grandTotal
@@ -1578,17 +1549,7 @@ const monetaryTenderedAmount = computed(() =>
 	),
 )
 
-/**
- * Loyalty points the customer will actually receive for this return.
- * Capped by the original redeemed loyalty, and by the remaining return value after monetary refund.
- *
- * loyalty_to_restore = min(
- *   original_loyalty_amount,
- *   return_value - monetary_tendered
- * )
- *
- * This recalculates dynamically as the cashier changes the monetary payment.
- */
+/** Points restored = min(restorable loyalty, return value - money refunded). */
 const loyaltyToRestore = computed(() => {
 	const cap = Math.min(
 		originalLoyaltyAmount.value,

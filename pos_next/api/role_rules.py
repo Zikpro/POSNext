@@ -42,12 +42,8 @@ _CACHE_ATTR = "pos_next_role_rules"
 
 
 def get_effective_rules(user=None, pos_profile=None):
-	"""The till powers of `user` (default: the session user) at `pos_profile`.
-
-	Returns a dict with RULE_KEYS plus `source` (rules, full_access or pos_settings).
-	`max_discount_percent` only applies when `allow_any_discount` is 0; 0 then means
-	no discount at all. Cached for the request.
-	"""
+	"""Till powers of `user` at `pos_profile`: RULE_KEYS plus `source`. Cached per request.
+	`max_discount_percent` applies only when `allow_any_discount` is 0 (0 = no discount)."""
 	user = user or frappe.session.user
 	cache = _cache()
 	key = (user, pos_profile or "")
@@ -64,12 +60,8 @@ def discount_limit(rules):
 
 
 def apply_rules_to_settings(settings, pos_profile, user=None):
-	"""Add the user's rules to the till settings dict, in place, and return it.
-
-	The rule keys are always added. When the user's powers come from POS Role Rule
-	(not from POS Settings), the matching POS Settings keys the till already reads are
-	overlaid too, so existing screens follow the rules. Without rules nothing changes.
-	"""
+	"""Add the user's rules to the till settings dict in place; when they come from POS Role Rule,
+	also overlay the matching POS Settings keys so existing screens follow them."""
 	rules = get_effective_rules(user, pos_profile)
 	for key in RULE_KEYS:
 		settings[key] = rules[key]
@@ -91,12 +83,8 @@ def apply_rules_to_settings(settings, pos_profile, user=None):
 
 
 def can_award_loyalty_points(user=None):
-	"""Whether the user may award bonus loyalty points.
-
-	Points are awarded on the Customer form, not at a till, so an enabled rule for any
-	till counts: the user needs a role whose rule ticks "Award Loyalty Points". System
-	Manager always may.
-	"""
+	"""True for System Manager, or when any enabled rule of the user's roles (any till) ticks
+	"Award Loyalty Points"."""
 	roles = set(frappe.get_roles(user or frappe.session.user))
 	if FULL_ACCESS_ROLE in roles:
 		return True

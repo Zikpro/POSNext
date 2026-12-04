@@ -15,11 +15,7 @@ from frappe.utils import flt, today, cint
 
 
 def _wallet_credited_amounts(return_invoices):
-	"""Amount of each return already refunded to the customer wallet.
-
-	A return refunded to the wallet keeps its negative outstanding, so without
-	this the same refund could be redeemed again as customer credit.
-	"""
+	"""Amount of each return already refunded to the wallet, so it is not spent again as credit."""
 	if not return_invoices:
 		return {}
 	rows = frappe.get_all(
@@ -40,29 +36,16 @@ def _wallet_credited_amounts(return_invoices):
 
 
 def return_credit_available(outstanding_amount, update_outstanding_for_self, wallet_credited=0):
-	"""Spendable customer credit held by one return. The one rule every credit reader uses.
-
-	Only a return that holds its own credit (update_outstanding_for_self = 1) counts.
-	Its outstanding comes from the ledger, so after the return settled what was still
-	owed on the original (submit_invoice), it is already just the excess. A return
-	booked against its original (update_outstanding_for_self = 0) only reduced that
-	invoice's debt; its own outstanding figure is not credit and is never offered.
-	Anything an older version refunded to the wallet for the return is subtracted.
-	"""
+	"""Spendable credit held by one return (update_outstanding_for_self = 1 only), less any
+	wallet refund an older version made. The one rule every credit reader uses."""
 	if not cint(update_outstanding_for_self):
 		return 0.0
 	return max(0.0, -flt(outstanding_amount) - flt(wallet_credited))
 
 
 def original_credit_available(outstanding_amount, wallet_credited=0):
-	"""Spendable customer credit held on a sale invoice itself (negative outstanding).
-
-	A return booked against its original (update_outstanding_for_self = 0), such as a
-	partial cash refund, leaves the unrefunded part on the ORIGINAL as negative
-	outstanding. That is where the ledger holds the credit, so it is counted there,
-	once, and never on the return. Anything an older version moved from that
-	original's returns to the wallet is subtracted.
-	"""
+	"""Spendable credit held on a sale invoice: negative outstanding left by returns booked
+	against it (e.g. a partial cash refund), less any wallet refund an older version made."""
 	return max(0.0, -flt(outstanding_amount) - flt(wallet_credited))
 
 
@@ -86,18 +69,8 @@ def _wallet_credited_by_original(original_invoices):
 
 
 def split_return_credit(original_outstanding, credit_amount, precision=2):
-	"""How a return credited to the customer is booked. Returns (hold_on_return, apply_to_original).
-
-	`original_outstanding` is the original invoice's current outstanding amount and
-	`credit_amount` the money part of the return. What the customer still owes on the
-	original is settled first; only the excess becomes credit they can spend.
-
-	* Nothing owed on the original: the whole return is credit, held on the return.
-	* The return does not exceed what is owed: it only reduces the debt, booked
-	  against the original as before, and no credit is created.
-	* The return exceeds what is owed: the credit is held on the return, and the owed
-	  part is then applied to the original, so only the excess remains as credit.
-	"""
+	"""Returns (hold_on_return, apply_to_original): what is still owed on the original is
+	settled first; only the excess is held on the return as credit."""
 	owed = max(0.0, flt(original_outstanding, precision))
 	credit = flt(credit_amount, precision)
 	if credit <= 0:
@@ -115,11 +88,8 @@ def get_return_credit_settlement_remark(return_name):
 
 
 def apply_return_credit_to_original(return_doc, amount):
-	"""Settle the original invoice's unpaid amount from the return's credit.
-
-	Journal entry: Dr Debtors against the return / Cr Debtors against the original.
-	The return keeps only the excess as customer credit. Idempotent per return.
-	"""
+	"""Settle the original's unpaid amount from the return's credit; idempotent per return.
+	Journal: Dr Debtors against the return / Cr Debtors against the original."""
 	amount = flt(amount, return_doc.precision("outstanding_amount"))
 	if amount <= 0:
 		return None
@@ -361,13 +331,8 @@ def get_available_credit(customer, company, pos_profile=None):
 
 	total_credit = []
 
-	# Credit is offered where the ledger holds it, each amount once (the same rule
-	# as get_customer_balance):
-	# 1. Returns holding their own credit (update_outstanding_for_self=1).
-	# 2. Sale invoices holding credit left by returns booked against them
-	#    (update_outstanding_for_self=0, e.g. a partial cash refund). Such a return's
-	#    own outstanding figure is never offered; the credit is redeemed from the
-	#    original, so the redemption journal points where the credit really is.
+	# Credit is offered where the ledger holds it, once (same rule as get_customer_balance):
+	# returns holding their own credit, and sales holding credit from returns booked against them.
 	outstanding_invoices = frappe.get_all(
 		"Sales Invoice",
 		filters={
@@ -468,12 +433,8 @@ def get_available_credit(customer, company, pos_profile=None):
 
 
 def assert_credit_fully_allocated(redeemed_customer_credit, customer_credit_dict, precision=2):
-	"""Refuse a sale whose credit sources do not add up to the credit applied as payment.
-
-	The till pays with `redeemed_customer_credit` and spreads it over credit sources
-	(`credit_to_redeem`). If they fall short, the sale would be saved partly unpaid
-	without anyone noticing, so it is refused before anything is saved.
-	"""
+	"""Refuse a sale whose credit sources don't cover the credit applied as payment,
+	so it is never saved partly unpaid."""
 	import json
 
 	if isinstance(customer_credit_dict, str):
@@ -882,14 +843,8 @@ def get_credit_redeem_remark(invoice_name):
 
 
 def assert_credit_not_spent(invoice_name):
-	"""Refuse to cancel an invoice whose customer credit has been spent on another sale.
-
-	A credit redemption journal debits Debtors against the invoice that held the credit
-	(a return, or an original holding credit) and credits the sale it paid. With
-	"Unlink Payment on Cancellation of Invoice" on, ERPNext would silently unlink that
-	journal on cancel, leaving the paying sale marked paid while the customer owes the
-	amount in the ledger. Runs from before_cancel, before ERPNext unlinks anything.
-	"""
+	"""Refuse to cancel an invoice whose credit was spent on another sale: ERPNext would unlink
+	the redemption journal and leave that sale marked paid. Runs from before_cancel."""
 	prefix = get_credit_redeem_remark("")
 	rows = frappe.db.sql(
 		"""

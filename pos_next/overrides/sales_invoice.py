@@ -87,18 +87,8 @@ def _get_post_change_gl_entries_setting():
 
 
 def _pos_next_allocate_redemption(invoice, points):
-	"""Spread an invoice's redeemed points over the customer's earn entries.
-
-	Picks entries the way core redemption (apply_loyalty_points) does: valid
-	on the invoice's posting date, earliest expiry first, Sales Invoice
-	entries only and never the invoice's own. Unlike core, an entry's spare
-	points subtract its earlier redemptions; core adds them, because
-	redemption points are stored as negative numbers.
-
-	Returns [(redeem_against, expiry_date, loyalty_program_tier, points)].
-	Points no entry has room for go on a final row that expires with the
-	latest entry, so they still count against the balance.
-	"""
+	"""Spread redeemed points over the customer's earn entries, earliest expiry first, like core;
+	spare points subtract earlier redemptions. Returns [(redeem_against, expiry, tier, points)]."""
 	from erpnext.accounts.doctype.loyalty_point_entry.loyalty_point_entry import (
 		get_loyalty_point_entries,
 		get_redemption_details,
@@ -135,12 +125,7 @@ LOYALTY_DEBT_EXPIRY = "9999-12-31"
 
 
 def _pos_next_settle_loyalty_debt(customer, loyalty_program, company):
-	"""Charge loyalty debt to points the customer has, earliest expiry first.
-
-	Each debt row is re-pointed at an unexpired earn entry with room and takes its
-	expiry, like core redemption rows; a row bigger than the room is split. Runs after
-	a return takes points back and whenever points are earned.
-	"""
+	"""Charge loyalty debt to the customer's unexpired points, earliest expiry first (P1-2)."""
 	from erpnext.accounts.doctype.loyalty_point_entry.loyalty_point_entry import (
 		get_loyalty_point_entries,
 		get_redemption_details,
@@ -208,12 +193,8 @@ class CustomSalesInvoice(SalesInvoice):
 		self._pos_next_split_loyalty_on_desk_return()
 
 	def _pos_next_split_loyalty_on_desk_return(self):
-		"""P0-4: book a Desk return of a points-paid sale like a till return.
-
-		Desk "Make Return" carries no loyalty record, so the points share was given back
-		twice: as points and as customer credit. Applied once (no record yet); till
-		returns are split by submit_invoice and skipped here.
-		"""
+		"""P0-4: split a Desk return of a points-paid sale once, like a till return,
+		so points aren't given back twice."""
 		if (
 			not cint(self.get("is_return"))
 			or not self.get("return_against")
@@ -228,18 +209,7 @@ class CustomSalesInvoice(SalesInvoice):
 			self.calculate_taxes_and_totals()
 
 	def _pos_next_set_loyalty_amount_from_points(self):
-		"""Work out the loyalty amount from the points redeemed; never take it from the request.
-
-		ERPNext (up to at least 16.26) keeps a loyalty_amount already on the invoice
-		instead of recalculating it (loyalty_program.validate_loyalty_points), so a request
-		saying "1 point = 44.90" was paid in full for one point. The field is read-only only
-		on the form; any API call could set it. Here, before ERPNext's totals and loyalty
-		checks run, the amount is always points x the programme's conversion factor, rounded
-		like the Desk form does, and negative points are refused. ERPNext then checks the
-		points balance and that the amount is not more than the invoice total, as before.
-
-		Returns are left alone: their loyalty fields record points restored, not redeemed.
-		"""
+		"""P0-2: loyalty amount = points x conversion factor, never the amount sent (ERPNext keeps it)."""
 		if not cint(self.get("redeem_loyalty_points")) or cint(self.get("is_return")):
 			return
 
@@ -253,43 +223,14 @@ class CustomSalesInvoice(SalesInvoice):
 		factor = flt(frappe.db.get_value("Loyalty Program", program, "conversion_factor")) if program else 0
 		self.loyalty_amount = flt(points * factor, self.precision("loyalty_amount"))
 
-	# ------------------------------------------------------------------
-	# Loyalty handling on returns
-	#
-	# ERPNext reverses loyalty on a return by deleting the ORIGINAL invoice's
-	# Loyalty Point Entries and recreating the earned one. Three measured
-	# defects are corrected here, all without touching ERPNext core:
-	#
-	#   1. make_loyalty_point_entry() subtracts the full return grand_total
-	#      from a base that already excludes loyalty_amount, so the loyalty
-	#      share is counted twice and a spurious negative earn row appears
-	#      (measured: -8 on a GBP12 invoice, -40 on a GBP10 one).
-	#   2. The redemption row is deleted in full even on a partial return, so
-	#      the customer gets back 100% of the points for a 50% return.
-	#   3. delete_loyalty_point_entry() throws when the original's earned
-	#      points were later redeemed elsewhere, making such a return
-	#      impossible.
-	#
-	# Each return records the points it restored (see
-	# pos_next.api.invoices._apply_loyalty_share_to_return). The retained
-	# redemption and the recalculated earning are rebuilt from those records,
-	# so the loyalty restored always matches the money refunded and the same
-	# loyalty value can never be restored twice.
-	# ------------------------------------------------------------------
+	# Loyalty on returns. Core double-counts the loyalty share in earning, restores all
+	# redeemed points on a partial return, and refuses returns whose points were spent.
+	# Each return records what it restored (_apply_loyalty_share_to_return); entries are
+	# rebuilt from those records.
 
 	def make_loyalty_point_entry(self):
-		"""Recreate the earned entry using a loyalty-aware returned amount.
-
-		Core computes eligible_amount = (grand_total - loyalty_amount) -
-		returned_amount, where returned_amount is the full return grand_total.
-		That subtracts the loyalty share twice. The eligible base is the money
-		the customer kept: each return gives back its value less the loyalty it
-		restored as points.
-
-		Also fixes core's cint(loyalty_amount) bug which truncates fractional
-		loyalty amounts (e.g. £3.98 becomes £3), causing earning to be computed
-		on an inflated eligible_amount. Uses flt() to preserve decimal precision.
-		"""
+		"""Recreate the earned entry from the money the customer kept (core subtracts the loyalty
+		share twice and truncates it with cint)."""
 		# Core's version assumes a programme is set, but the return path calls
 		# this on the ORIGINAL invoice, which may legitimately have none.
 		if not self.loyalty_program:
@@ -344,17 +285,8 @@ class CustomSalesInvoice(SalesInvoice):
 		self.set_loyalty_program_tier()
 
 	def delete_loyalty_point_entry(self):
-		"""Allow a return even when the earned points were redeemed elsewhere.
-
-		Core throws in that case. Here the dependent redemption rows become
-		loyalty debt (P1-2), then are charged to the customer's other unexpired
-		points (_pos_next_settle_loyalty_debt). What no points carry stays owed
-		instead of expiring with the returned sale's points. Their invoices are
-		untouched and no unrelated entry is deleted.
-
-		Only applied while a return is being processed. Plain invoice
-		cancellation keeps core's guard untouched.
-		"""
+		"""Allow a return whose earned points were spent: dependent redemptions become debt (P1-2).
+		Only while a return is processed; plain cancellation keeps core's guard."""
 		if not frappe.flags.get("pos_next_loyalty_return"):
 			return super().delete_loyalty_point_entry()
 
@@ -375,19 +307,8 @@ class CustomSalesInvoice(SalesInvoice):
 		self.set_loyalty_program_tier()
 
 	def _pos_next_sync_retained_redemption(self):
-		"""Restore only the points the returns actually restored.
-
-		delete_loyalty_point_entry() removes the original's redemption row in
-		full, which over-restores on a partial return. Compensating rows hold
-		back the points no submitted return has restored. They are recomputed
-		from scratch on every return submit/cancel, so multiple partial returns
-		are cumulative and the operation is idempotent.
-
-		Like core redemption rows, each one is redeemed against an earn entry
-		and carries that entry's expiry date. The balance only counts entries
-		that have not expired, so a row expiring sooner than the points it
-		holds back would hand those points back to the customer.
-		"""
+		"""Hold back the points no return has restored, recomputed on every return submit/cancel.
+		Each row carries its earn entry's expiry, as core redemption rows do."""
 		original = frappe.get_doc("Sales Invoice", self.return_against)
 		if not original.loyalty_program:
 			return
@@ -429,15 +350,7 @@ class CustomSalesInvoice(SalesInvoice):
 			doc.save()
 
 	def apply_loyalty_points(self):
-		"""Core redemption with each earn entry's spare points computed correctly.
-
-		Core takes an entry's spare points as its points minus its earlier
-		redemptions, but redemptions are stored as negative points, so it adds
-		them and every redemption makes the entry look bigger (17, 34, 68 ...).
-		Redemptions pile onto the earliest-expiring entry and, carrying its
-		expiry date, leave the balance with it: points already spent come back.
-		The rows written are otherwise the same as core's.
-		"""
+		"""Core redemption, except earlier (negative) redemptions reduce spare points, not add."""
 		for redeem_against, expiry_date, tier, points in _pos_next_allocate_redemption(
 			self, self.loyalty_points
 		):
@@ -482,12 +395,7 @@ class CustomSalesInvoice(SalesInvoice):
 			)
 
 	def _pos_next_reissue_expired_points(self, points):
-		"""P1-1: restored points whose expiry has passed come back as fresh points.
-
-		Deleting an expired redemption row moves no balance, so they would be lost.
-		They expire after the programme's Expiry Duration, counted from the return date.
-		The entry belongs to the return, so cancelling the return removes it.
-		"""
+		"""P1-1: expired restored points come back as fresh points, expiring from the return date."""
 		if points <= 0:
 			return
 		from frappe.utils import add_days
@@ -533,16 +441,8 @@ class CustomSalesInvoice(SalesInvoice):
 			sync_loyalty_wallet_credit(self.return_against)
 
 	def get_gl_entries(self, inventory_account_map=None):
-		"""Keep every Debtors row of a credit-holding return on the return itself.
-
-		A return with update_outstanding_for_self = 1 holds its own credit (customer
-		credit, see credit_sales.split_return_credit). ERPNext books its main Debtors
-		row against the return, but make_write_off_gl_entry() always books against
-		the original invoice, ignoring that flag. On a return that restores loyalty
-		points the write-off is the loyalty share, so the original would show it as
-		owed and the return would hold too much credit. Only rows on the customer's
-		Debtors account that point at the original are moved; nothing else changes.
-		"""
+		"""Keep a credit-holding return's Debtors rows on the return; core books the loyalty write-off
+		against the original."""
 		gl_entries = super().get_gl_entries(inventory_account_map)
 		if self.is_return and self.return_against and cint(self.update_outstanding_for_self):
 			for entry in gl_entries:

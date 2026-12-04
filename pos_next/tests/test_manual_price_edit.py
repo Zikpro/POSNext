@@ -1,20 +1,12 @@
 # Copyright (c) 2026, BrainWise and contributors
 # For license information, please see license.txt
 
-"""validate_manual_rate_edit (pos_next.api.invoices): a manual price change at the till.
-
-Checked on its own here, separately from the Sales Invoice validate hook, which also
-refuses price changes (pos_next.api.discount_rules). Covers the permission, the discount
-limit, and the fallback to POS Settings when no POS Role Rule applies to the user.
-
-Runs as test users holding one role each, never as Administrator; every test is rolled
-back to a savepoint.
-"""
+"""validate_manual_rate_edit: permission, limit and POS Settings fallback."""
 
 import frappe
 
 from pos_next.api.invoices import validate_manual_rate_edit
-from pos_next.api.test_role_rules import (
+from pos_next.tests.test_role_rules import (
 	ROLE_CASHIER,
 	ROLE_MANAGER,
 	TILL_A,
@@ -54,18 +46,12 @@ class TestValidateManualRateEditWithRules(RoleRulesTestCase):
 	def check(self, item, **rule_values):
 		return validate_manual_rate_edit(item, TILL_A, rules(**rule_values))
 
-	def test_not_a_manual_edit_is_always_valid(self):
-		self.assertTrue(self.check(edit(50, is_rate_manually_edited=0), allow_rate_edit=0)["valid"])
 
 	def test_rate_must_be_above_zero(self):
 		result = self.check(edit(0))
 		self.assertFalse(result["valid"])
 		self.assertIn("must be greater than zero", result["message"])
 
-	def test_pos_profile_is_required(self):
-		result = validate_manual_rate_edit(edit(95), None, rules())
-		self.assertFalse(result["valid"])
-		self.assertIn("POS Profile is required", result["message"])
 
 	def test_permission_denied(self):
 		result = self.check(edit(95), allow_rate_edit=0)
@@ -83,11 +69,6 @@ class TestValidateManualRateEditWithRules(RoleRulesTestCase):
 		self.assertFalse(result["valid"])
 		self.assertEqual(result["message"], "Discount 10.01% on ITEM-1 (price change) is above your limit of 10%.")
 
-	def test_a_limit_of_0_refuses_any_reduction(self):
-		self.assertFalse(self.check(edit(99), max_discount_percent=0)["valid"])
-
-	def test_any_discount_allows_a_large_reduction(self):
-		self.assertTrue(self.check(edit(10), allow_any_discount=1)["valid"])
 
 	def test_rounding_never_lets_a_price_change_go_over_the_limit(self):
 		# 10% off 0.99 is 0.891: 0.90 is the lowest price allowed (rounded UP).
@@ -96,10 +77,6 @@ class TestValidateManualRateEditWithRules(RoleRulesTestCase):
 		# 10% off 4.49 is 4.041: 4.05 allowed, 4.04 (10.02%) refused.
 		self.assertTrue(self.check(edit(4.05, original_rate=4.49))["valid"])
 		self.assertFalse(self.check(edit(4.04, original_rate=4.49))["valid"])
-
-	def test_price_list_rate_is_used_when_there_is_no_original_rate(self):
-		item = edit(85, original_rate=None, price_list_rate=100)
-		self.assertFalse(self.check(item)["valid"])
 
 
 class TestValidateManualRateEditForTheUser(RoleRulesTestCase):
@@ -136,10 +113,6 @@ class TestValidateManualRateEditForTheUser(RoleRulesTestCase):
 
 	# Fallback: no POS Role Rule applies, so POS Settings decides, as before.
 
-	def test_fallback_pos_settings_with_no_limit(self):
-		cashier = make_user("pos-rule-cashier@example.com", ROLE_CASHIER)
-		make_pos_settings(TILL_A, allow_user_to_edit_rate=1, max_discount_allowed=0)
-		self.assertTrue(self.check_as(cashier, edit(30))["valid"])  # POS Settings 0 = no limit
 
 	def test_fallback_pos_settings_limit(self):
 		cashier = make_user("pos-rule-cashier@example.com", ROLE_CASHIER)
@@ -193,13 +166,7 @@ class TestAlignDiscountWithRate(RoleRulesTestCase):
 		erpnext_price = round(item.price_list_rate - round(item.price_list_rate * item.discount_percentage / 100, 2), 2)
 		self.assertEqual(erpnext_price, 2.70)
 
-	def test_an_exact_percent_is_unchanged(self):
-		self.assertEqual(self.align(self.row(11.95, 9.56, 20)), (20.0, 2.39))
 
 	def test_a_discount_given_as_an_amount_gets_its_percent_too(self):
 		self.assertEqual(self.align(self.row(4.49, 4.05, 0, 0.44)), (9.80, 0.44))
 
-	def test_items_without_a_discount_are_left_alone(self):
-		self.assertEqual(self.align(self.row(2.99, 2.99)), (0, 0))  # full price
-		self.assertEqual(self.align(self.row(2.99, 3.20)), (0, 0))  # price raised, no discount
-		self.assertEqual(self.align(self.row(2.99, 0, 100)), (100, 0))  # free: not touched

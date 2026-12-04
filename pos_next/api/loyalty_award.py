@@ -34,12 +34,8 @@ def can_award():
 
 @frappe.whitelist()
 def award_loyalty_points(customer, points, reason):
-	"""Add loyalty points to a customer's balance.
-
-	Only for users whose POS Role Rule allows it. The customer must be enrolled in a Loyalty Program, the points must
-	be a positive whole number, and a reason is required. Points can only be added.
-	Returns the customer's new balance.
-	"""
+	"""Add points to an enrolled customer (positive whole number, reason required); needs a
+	POS Role Rule that allows it. Returns the new balance."""
 	if not can_award_points():
 		frappe.throw(_("You are not allowed to award loyalty points."), frappe.PermissionError)
 

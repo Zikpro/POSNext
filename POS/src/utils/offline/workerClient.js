@@ -9,14 +9,8 @@ import { offlineState } from './offlineState'
 
 const log = logger.create('OfflineWorker')
 
-/**
- * Record who rang up a sale saved offline, from the login cookie (the worker cannot
- * read cookies). When it syncs, the server checks the sale against this user's till
- * powers as well as the syncing user's, whichever allows less
- * (pos_next.api.discount_rules), so a value changed on the device cannot add powers.
- * @param {Object} invoiceData
- * @returns {Object} the invoice data with pos_next_rung_up_by set
- */
+// Stamp the cashier on an offline sale (the worker can't read cookies); on sync the server
+// applies whichever of their and the syncing user's powers allows less.
 export function stampRungUpBy(invoiceData) {
 	if (!invoiceData || invoiceData.pos_next_rung_up_by) return invoiceData
 	const cookies = new URLSearchParams((globalThis.document?.cookie || "").split("; ").join("&"))

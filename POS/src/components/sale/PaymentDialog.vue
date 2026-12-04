@@ -2262,40 +2262,6 @@ function switchToNextPaymentMethod(partialAmount) {
 
 // Consolidate payment entries: if a row with the same mode already exists,
 // add to it instead of creating a duplicate row.
-// function _upsertPaymentEntry(method, amt) {
-// 	const existing = paymentEntries.value.find(
-// 		(e) => e.mode_of_payment === method.mode_of_payment && !e.is_customer_credit,
-// 	)
-	
-// 	// Check if this is a Redeem Points payment
-// 	const isRedeemPoints = method.mode_of_payment === "Redeem Points"
-	
-// 	if (existing) {
-// 		existing.amount = roundCurrency((existing.amount || 0) + amt)
-// 		// If adding to existing Redeem Points entry, update loyalty points
-// 		if (isRedeemPoints) {
-// 			const conversionRate = Number(walletInfo.value.conversion_factor || 1.0)
-// 			existing.loyalty_points = (existing.loyalty_points || 0) + Math.floor(amt / conversionRate)
-// 		}
-// 	} else {
-// 		const entry = {
-// 			mode_of_payment: method.mode_of_payment,
-// 			amount: roundCurrency(amt),
-// 			type: method.type || __("Cash"),
-// 			is_wallet_payment: isWalletPaymentMethod(method.mode_of_payment),
-// 		}
-		
-// 		// Add loyalty points metadata for Redeem Points payment
-// 		if (isRedeemPoints) {
-// 			const conversionRate = Number(walletInfo.value.conversion_factor || 1.0)
-// 			entry.loyalty_points = Math.floor(amt / conversionRate)
-// 			entry.redeem_loyalty_points = true
-// 		}
-		
-// 		paymentEntries.value.push(entry)
-// 	}
-// }
-
 function _upsertPaymentEntry(method, amt) {
 // HANDLE REDEEM POINTS SEPARATELY
 if (method.mode_of_payment === "Redeem Points") {
@@ -2657,13 +2623,8 @@ function completePayment() {
 	const effectivePaid = totalPaid.value + writeOffAmount.value + loyaltyRedeemedAmount.value
 	const isPartial = effectivePaid < props.grandTotal
 
-	// ERPNext requires at least one payment row on a POS invoice, but it also
-	// folds loyalty_amount into paid_amount itself. A row carrying the redeemed
-	// value would therefore be counted twice (verified locally: paid_amount
-	// became 8.98 on a 4.49 invoice). A zero-value row satisfies the
-	// requirement without touching the accounting. Only needed when loyalty is
-	// the sole tender; it is never added to paymentEntries, so the cashier
-	// never sees it.
+	// Points-only sale: ERPNext needs a payment row but already counts loyalty_amount in
+	// paid_amount, so send a zero row (a row with the value would count it twice).
 	const submittedPayments = [...paymentEntries.value]
 	if (redeemLoyaltyPoints.value && submittedPayments.length === 0) {
 		submittedPayments.push({

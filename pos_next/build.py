@@ -8,11 +8,7 @@ import sys
 
 
 def build_pos_frontend():
-	"""
-	Build POS Next frontend assets using Vite.
-	This hook runs when 'bench build --app pos_next' is executed during deployment.
-	Compiles Vue/TypeScript code to JavaScript and generates the pos.html entry point.
-	"""
+	"""Build the POS front end with Vite during `bench build`."""
 	try:
 		# Navigate to the POS directory where vite.config.js is located
 		# __file__ is pos_next/build.py, parent is pos_next/, grandparent is the app root

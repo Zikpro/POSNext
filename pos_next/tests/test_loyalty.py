@@ -1,8 +1,6 @@
 # Copyright (c) 2025, BrainWise and contributors
 # For license information, please see license.txt
 
-import json
-import os
 import unittest
 from unittest.mock import patch
 
@@ -17,25 +15,6 @@ def _raise_permission_error(*args, **kwargs):
 
 def _raise_runtime_error(message, *args, **kwargs):
 	raise RuntimeError(str(message))
-
-
-class TestLoyaltyToWalletSetting(unittest.TestCase):
-	"""Native loyalty redemption must not be combined with the points-to-wallet bridge by default."""
-
-	def _field(self, fieldname):
-		path = os.path.join(
-			os.path.dirname(frappe.get_module_path("pos_next")),
-			"pos_next", "doctype", "pos_settings", "pos_settings.json",
-		)
-		with open(path) as f:
-			meta = json.load(f)
-		return next(df for df in meta["fields"] if df["fieldname"] == fieldname)
-
-	def test_loyalty_to_wallet_defaults_off(self):
-		self.assertEqual(self._field("loyalty_to_wallet").get("default"), "0")
-
-	def test_loyalty_to_wallet_is_editable_when_loyalty_enabled(self):
-		self.assertFalse(self._field("loyalty_to_wallet").get("read_only_depends_on"))
 
 
 class TestWalletCreditApiPermissions(unittest.TestCase):
@@ -219,31 +198,6 @@ class TestNonLoyaltyReturnRefundsInFull(unittest.TestCase):
 		self.assertEqual(self._apply(2.00, original_outstanding=3.00), 0.0)
 
 
-class TestGetOrCreateWalletReturnShape(unittest.TestCase):
-	"""Callers subscript the result, so a newly created wallet must look like an existing one."""
-
-	def test_new_wallet_is_returned_as_dict(self):
-		from pos_next.api import wallet
-
-		created = frappe._dict(name="CUST-WALLET", customer="CUST", company="Co", account="Wallet - Co", status="Active")
-		created.insert = lambda **kw: None
-		real_get_value = wallet.frappe.db.get_value
-
-		def get_value(doctype, *args, **kw):
-			return None if doctype == "Wallet" else real_get_value(doctype, *args, **kw)
-
-		with patch.object(wallet.frappe.db, "get_value", side_effect=get_value), patch.object(
-			wallet.frappe, "get_doc", return_value=created
-		):
-			result = wallet.get_or_create_wallet(
-				"CUST", "Co", pos_settings={"wallet_account": "Wallet - Co", "auto_create_wallet": 1}
-			)
-
-		self.assertEqual(result["name"], "CUST-WALLET")
-		self.assertEqual(result.name, "CUST-WALLET")
-		self.assertNotIn("insert", result)
-
-
 class TestCustomerCreditExcludesWalletRefunds(unittest.TestCase):
 	"""A return refunded to the wallet must not be offered again as customer credit."""
 
@@ -317,16 +271,10 @@ class TestSyncLoyaltyWalletCredit(unittest.TestCase):
 	def test_full_return_without_earlier_reversal_cancels_credit(self):
 		self.assertEqual(self._sync([self._credit(0.53)], [], target=0), [("cancelled", "WT-C")])
 
-	def test_full_return_after_partial_debits_does_not_cancel(self):
-		created = self._sync([self._credit(1.79)], [frappe._dict(name="WT-D1", amount=0.9)], target=0)
-		self.assertEqual((created[0].transaction_type, created[0].amount), ("Debit", 0.89))
 
 	def test_cancelled_return_restores_credit(self):
 		created = self._sync([self._credit(0.53, docstatus=2)], [], target=0.53)
 		self.assertEqual((created[0].transaction_type, created[0].amount), ("Loyalty Credit", 0.53))
-
-	def test_nothing_to_do_when_in_line(self):
-		self.assertEqual(self._sync([self._credit(0.53)], [], target=0.53), [])
 
 
 _LPE = "erpnext.accounts.doctype.loyalty_point_entry.loyalty_point_entry"

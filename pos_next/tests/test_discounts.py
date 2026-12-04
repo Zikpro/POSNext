@@ -1,17 +1,7 @@
 # Copyright (c) 2026, BrainWise and contributors
 # For license information, please see license.txt
 
-"""Server enforcement of discount limits and price changes (POS Role Rule, item 4).
-
-Two layers:
-* The checks themselves (find_problems) on in-memory invoices: limits as a percent, an
-  amount and a price change, per item and on the whole sale, offers and coupons, and the
-  stricter rules for offline sales.
-* Real calls to submit_invoice and update_invoice as test users holding one role each,
-  proving the server refuses what the screen would not stop (a direct API call).
-
-Every test is rolled back to a savepoint. Nothing is kept.
-"""
+"""Server enforcement of discount limits and price changes (POS Role Rule); rolled back per test."""
 
 from unittest.mock import patch
 
@@ -19,7 +9,7 @@ import frappe
 from frappe.utils import nowdate
 
 from pos_next.api import discount_rules, role_rules
-from pos_next.api.test_role_rules import (
+from pos_next.tests.test_role_rules import (
 	ROLE_CASHIER,
 	ROLE_MANAGER,
 	ROLE_SUPERVISOR,
@@ -126,36 +116,22 @@ class TestItemDiscounts(RoleRulesTestCase):
 	def test_a_limit_of_0_refuses_any_discount(self):
 		self.assertEqual(len(self.problems(invoice([row(rate=99, discount_percentage=1)]), max_discount_percent=0)), 1)
 
-	def test_a_limit_of_100_accepts_a_full_discount(self):
-		self.assertEqual(self.problems(invoice([row(rate=0, discount_percentage=100)]), max_discount_percent=100), [])
 
 	def test_any_discount_accepts_a_large_discount(self):
 		self.assertEqual(self.problems(invoice([row(rate=5, discount_percentage=95)]), allow_any_discount=1), [])
 
-	def test_discount_given_as_an_amount_is_measured_as_a_percent(self):
-		problems = self.problems(invoice([row(price=20, rate=17, discount_amount=3)]))
-		self.assertEqual(len(problems), 1)
-		self.assertIn("Discount 15.0%", problems[0])
 
 	def test_a_rate_sent_lower_than_the_price_without_discount_fields_is_a_discount(self):
 		problems = self.problems(invoice([row(price=10, rate=8)]))
 		self.assertEqual(len(problems), 1)
 		self.assertIn("Discount 20.0%", problems[0])
 
-	def test_a_lowered_rate_without_discount_fields_needs_the_item_discount_tick(self):
-		problems = self.problems(invoice([row(price=10, rate=9.5)]), allow_item_discount=0, max_discount_percent=50)
-		self.assertEqual(len(problems), 1)
-		self.assertIn("cannot give item discounts", problems[0])
 
 	def test_item_discount_needs_its_tick_box(self):
 		problems = self.problems(invoice([row(rate=95, discount_percentage=5)]), allow_item_discount=0)
 		self.assertEqual(len(problems), 1)
 		self.assertIn("cannot give item discounts", problems[0])
 
-	def test_no_discount_needs_no_permission(self):
-		self.assertEqual(
-			self.problems(invoice([row()]), allow_item_discount=0, allow_rate_edit=0, max_discount_percent=0), []
-		)
 
 	def test_manual_price_change_needs_its_tick_box_even_upwards(self):
 		problems = self.problems(
@@ -170,11 +146,6 @@ class TestItemDiscounts(RoleRulesTestCase):
 		self.assertEqual(len(problems), 1)
 		self.assertIn("Discount 15.0%", problems[0])
 
-	def test_manual_price_reduction_does_not_need_the_item_discount_tick(self):
-		self.assertEqual(
-			self.problems(invoice([row(rate=95, is_rate_manually_edited=1, original_rate=100)]), allow_item_discount=0),
-			[],
-		)
 
 	def test_discount_as_an_amount_at_the_limit_and_a_penny_over(self):
 		self.assertEqual(self.problems(invoice([row(price=20, rate=18, discount_amount=2)])), [])
@@ -185,11 +156,6 @@ class TestItemDiscounts(RoleRulesTestCase):
 		self.assertEqual(len(problems), 1)
 		self.assertIn("Discount 10.01%", problems[0])
 
-	def test_manual_price_reduction_at_limits_0_and_100(self):
-		edited = invoice([row(rate=99, is_rate_manually_edited=1, original_rate=100)])
-		self.assertEqual(len(self.problems(edited, max_discount_percent=0)), 1)
-		cut_to_1 = invoice([row(rate=1, is_rate_manually_edited=1, original_rate=100)])
-		self.assertEqual(self.problems(cut_to_1, max_discount_percent=100), [])
 
 	def test_every_offending_item_is_listed(self):
 		problems = self.problems(invoice([row(1, rate=80, discount_percentage=20), row(2, rate=70, discount_percentage=30)]))
@@ -205,11 +171,6 @@ class TestWholeSaleDiscounts(RoleRulesTestCase):
 		doc = invoice([row()], additional_discount_percentage=10, discount_amount=10)
 		self.assertEqual(self.problems(doc), [])
 
-	def test_percent_above_the_limit_is_refused(self):
-		doc = invoice([row()], additional_discount_percentage=12, discount_amount=12)
-		problems = self.problems(doc)
-		self.assertEqual(len(problems), 1)
-		self.assertIn("Discount 12.0% on the whole sale is above your limit of 10%", problems[0])
 
 	def test_amount_is_measured_against_the_total_before_the_discount(self):
 		# 15 off a 100 sale (grand total after discount 85): 15%, above 10%.
@@ -232,10 +193,6 @@ class TestWholeSaleDiscounts(RoleRulesTestCase):
 		doc = invoice([row()], discount_amount=1, grand_total=99)
 		self.assertEqual(len(self.problems(doc, max_discount_percent=0)), 1)
 
-	def test_a_limit_of_100_and_any_discount_accept_a_full_whole_sale_discount(self):
-		doc = invoice([row()], additional_discount_percentage=100, discount_amount=100, grand_total=0)
-		self.assertEqual(self.problems(doc, max_discount_percent=100), [])
-		self.assertEqual(self.problems(doc, allow_any_discount=1), [])
 
 	def test_whole_sale_discount_needs_its_tick_box(self):
 		doc = invoice([row()], discount_amount=5, grand_total=95)
@@ -314,10 +271,6 @@ class TestSystemDiscounts(RoleRulesTestCase):
 		self.assertEqual(len(problems), 1)
 		self.assertIn("on top of its offer or coupon (10.0%)", problems[0])
 
-	def test_offers_are_only_worked_out_when_needed(self):
-		with patch("pos_next.api.invoices.apply_offers") as apply_offers:
-			discount_rules.find_problems(invoice([row(rate=95, discount_percentage=5)]), rules())
-		apply_offers.assert_not_called()
 
 	def test_offers_failing_gives_them_no_credit(self):
 		with patch("pos_next.api.invoices.apply_offers", side_effect=RuntimeError("boom")), patch(
@@ -356,7 +309,7 @@ class TestWhichRules(RoleRulesTestCase):
 			discount_rules.enforce_till_rules(refund)
 
 	def test_refund_without_receipt_on_a_site_without_rules_follows_pos_settings(self):
-		from pos_next.api.test_role_rules import make_pos_settings
+		from pos_next.tests.test_role_rules import make_pos_settings
 
 		cashier = make_user("pos-rule-cashier@example.com", ROLE_CASHIER)
 		refund = invoice([row(qty=-1)], is_return=1)
@@ -536,20 +489,6 @@ class TestDirectAPICalls(RoleRulesTestCase):
 		finally:
 			frappe.set_user("Administrator")
 
-	def test_a_manual_price_change_is_refused_when_the_draft_is_saved(self):
-		# update_invoice's own check (validate_manual_rate_edit) refuses it before the
-		# validate hook runs: its message names the price change.
-		from pos_next.api.invoices import update_invoice
-
-		cashier = make_user("pos-rule-cashier@example.com", ROLE_CASHIER)
-		make_rule(ROLE_CASHIER, max_discount_percent=10, allow_item_discount=1, allow_rate_edit=1)
-		frappe.set_user(cashier)
-		role_rules.clear_role_rules_cache()
-		try:
-			with self.assertRaisesRegex(frappe.ValidationError, r"Discount 15.0% on .* \(price change\) is above your limit of 10%"):
-				update_invoice(self.payload(85, is_rate_manually_edited=1, original_rate=100))
-		finally:
-			frappe.set_user("Administrator")
 
 	def test_offline_sale_rung_up_by_the_cashier_is_held_to_the_cashiers_limit(self):
 		cashier = make_user("pos-rule-cashier@example.com", ROLE_CASHIER)

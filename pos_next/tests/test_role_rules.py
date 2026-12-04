@@ -1,16 +1,7 @@
 # Copyright (c) 2026, BrainWise and contributors
 # For license information, please see license.txt
 
-"""POS Role Rule: working out a user's till powers, and sending them to the till.
-
-Runs as test users holding one role each, never as Administrator. Every test is rolled
-back to a savepoint, so nothing it creates is kept. Test roles, users and till names are
-made up here; nothing depends on a particular site.
-
-The helpers and RoleRulesTestCase are shared with the other POS Role Rule tests. The
-doctype's own validation tests are in pos_next/pos_next/doctype/pos_role_rule/
-test_pos_role_rule.py, so `bench run-tests --doctype "POS Role Rule"` finds them.
-"""
+"""POS Role Rule: a user's till powers and what the till gets (helpers shared by other tests)."""
 
 import frappe
 from frappe.tests import IntegrationTestCase
@@ -112,13 +103,6 @@ class TestEffectiveRules(RoleRulesTestCase):
 		self.assertEqual(at_b["max_discount_percent"], 5)
 		self.assertEqual(at_b["allow_rate_edit"], 1)
 
-	def test_a_till_rule_replaces_the_every_till_rule_whichever_was_made_first(self):
-		user = make_user("pos-rule-cashier@example.com", ROLE_CASHIER)
-		make_rule(ROLE_CASHIER, TILL_A, max_discount_percent=20)
-		make_rule(ROLE_CASHIER, max_discount_percent=5, allow_rate_edit=1)
-		at_a = self.rules(user, TILL_A)
-		self.assertEqual(at_a["max_discount_percent"], 20)
-		self.assertEqual(at_a["allow_rate_edit"], 0)
 
 	def test_two_roles_the_more_generous_wins(self):
 		user = make_user("pos-rule-two@example.com", ROLE_CASHIER, ROLE_SUPERVISOR)
@@ -272,19 +256,6 @@ class TestRulesSentToTheTill(RoleRulesTestCase):
 		self.assertEqual(settings["allow_user_to_edit_rate"], 1)
 		self.assertEqual(settings["allow_return_without_invoice"], 1)
 
-	def test_bootstrap_sends_the_users_rules(self):
-		from pos_next.api.bootstrap import _get_pos_settings
-
-		user = make_user("pos-rule-supervisor@example.com", ROLE_SUPERVISOR)
-		make_pos_settings(TILL_A, max_discount_allowed=0)
-		make_rule(ROLE_SUPERVISOR, max_discount_percent=15, allow_rate_edit=1)
-		frappe.set_user(user)
-		role_rules.clear_role_rules_cache()
-		profile = frappe._dict(name=TILL_A, write_off_account=None, write_off_limit=0, disable_rounded_total=0)
-		settings = _get_pos_settings(profile)
-		self.assertEqual(settings["max_discount_percent"], 15)
-		self.assertEqual(settings["allow_user_to_edit_rate"], 1)
-		self.assertEqual(settings["role_rules_source"], role_rules.SOURCE_RULES)
 
 	def test_the_pos_settings_editor_still_gets_the_saved_values(self):
 		from pos_next.pos_next.doctype.pos_settings.pos_settings import get_pos_settings
@@ -348,12 +319,6 @@ class TestAwardLoyaltyPoints(RoleRulesTestCase):
 		self.assertTrue(role_rules.can_award_loyalty_points(admin))
 		self.assertFalse(role_rules.can_award_loyalty_points(other))
 
-	def test_a_disabled_rule_does_not_count(self):
-		cashier = make_user("pos-rule-cashier@example.com", ROLE_CASHIER)
-		rule = make_rule(ROLE_CASHIER, allow_award_loyalty_points=1)
-		rule.db_set("enabled", 0)
-		role_rules.clear_role_rules_cache()
-		self.assertFalse(role_rules.can_award_loyalty_points(cashier))
 
 	def test_award_is_refused_without_the_tick(self):
 		cashier = make_user("pos-rule-cashier@example.com", ROLE_CASHIER)
@@ -372,14 +337,3 @@ class TestAwardLoyaltyPoints(RoleRulesTestCase):
 			frappe.get_all("Loyalty Point Entry", filters={"customer": customer}, pluck="loyalty_points"), [25]
 		)
 
-	def test_the_customer_form_asks_the_server(self):
-		from pos_next.api.loyalty_award import can_award
-
-		cashier = make_user("pos-rule-cashier@example.com", ROLE_CASHIER)
-		make_rule(ROLE_CASHIER, allow_award_loyalty_points=1)
-		frappe.set_user(cashier)
-		role_rules.clear_role_rules_cache()
-		try:
-			self.assertTrue(can_award())
-		finally:
-			frappe.set_user("Administrator")

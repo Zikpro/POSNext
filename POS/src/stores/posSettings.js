@@ -3,12 +3,8 @@ import { defineStore } from "pinia"
 import { computed, ref } from "vue"
 import { useBootstrapStore } from "./bootstrap"
 
-/**
- * The logged-in user's till powers, set per role in POS Role Rule and worked out on
- * the server (pos_next.api.role_rules). They arrive with the settings; these defaults
- * match the POS Settings defaults (no discount limit) until the server answers.
- * max_discount_percent only applies when allow_any_discount is 0; 0 = no discount.
- */
+// The user's till powers (POS Role Rule, worked out in api/role_rules.py), with POS Settings
+// defaults until the server answers. max_discount_percent counts only if allow_any_discount is 0.
 const ROLE_RULE_DEFAULTS = Object.freeze({
 	allow_any_discount: 1,
 	max_discount_percent: 0,
@@ -322,13 +318,7 @@ export const usePOSSettingsStore = defineStore("posSettings", () => {
 		}
 	}
 
-	/**
-	 * Load the settings, with the logged-in user's till powers, for a POS Profile.
-	 * @param {string} posProfile
-	 * @param {{fresh?: boolean}} [options] fresh: ask the server even when bootstrap
-	 *   preloaded the settings (used when a shift opens, so the rules are current).
-	 *   If the server cannot be reached, the preloaded settings are used.
-	 */
+	/** Load a POS Profile's settings and till powers; `fresh` skips the preloaded copy. */
 	async function loadSettings(posProfile, { fresh = false } = {}) {
 		if (!posProfile) {
 			return false

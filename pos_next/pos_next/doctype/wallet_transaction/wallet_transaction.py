@@ -497,19 +497,8 @@ def _loyalty_credit_target(original):
 
 
 def sync_loyalty_wallet_credit(original_invoice, reference_invoice=None):
-	"""
-	Keep the Loyalty Credit of an invoice equal to the points it still earns.
-
-	The credit was created as earned points x conversion factor, so after any
-	return (or return cancellation) the target is the points the invoice still
-	earns x conversion factor. The net credited so far is the submitted Loyalty
-	Credits less the reversal Debits of its returns; only the difference is
-	posted, which keeps repeated and partial returns cumulative and correct.
-	A full return with no earlier reversal cancels the credit outright.
-
-	Only Loyalty Credit transactions and their reversals are touched. Genuine
-	wallet credits (refunds, manual credits) are separate and never change here.
-	"""
+	"""Post only the difference so an invoice's Loyalty Credit equals the points it still earns
+	x conversion factor; genuine wallet credits are never touched."""
 	original = frappe.db.get_value(
 		"Sales Invoice", original_invoice,
 		["name", "docstatus", "customer", "company", "loyalty_program"], as_dict=True,
@@ -591,14 +580,8 @@ def sync_loyalty_wallet_credit(original_invoice, reference_invoice=None):
 
 
 def cancel_loyalty_wallet_transactions(invoice):
-	"""
-	Cancel the loyalty wallet transactions derived from an invoice before it is
-	cancelled, so the invoice is not blocked by the link and the wallet follows.
-
-	A sale's Loyalty Credit, or a return's loyalty reversal Debit. Refund
-	credits to the wallet are genuine money and are left for a deliberate
-	decision (the link keeps blocking cancellation of that return).
-	"""
+	"""Cancel an invoice's loyalty wallet transactions before it is cancelled; wallet refund
+	credits are real money and keep blocking the cancel."""
 	transaction_type = "Debit" if invoice.get("is_return") else "Loyalty Credit"
 	for name in frappe.get_all(
 		"Wallet Transaction",

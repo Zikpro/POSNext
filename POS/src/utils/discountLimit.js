@@ -1,22 +1,8 @@
-/**
- * The user's discount limit at the till (POS Role Rule, or POS Settings when no rule
- * applies), as the server checks it (pos_next.api.discount_rules): a percent of the
- * original price, compared in money, exactly. The lowest price a limit allows is
- * rounded UP to the penny, so a discount never goes even a fraction over the limit
- * (10% off 4.49 allows 4.05, not 4.04). `limit` is the settings store's
- * discountLimit: null means any discount is allowed.
- */
+// Discount limits checked exactly as the server does (api/discount_rules.py): a percent of the
+// original price; the lowest allowed price rounds UP (10% off 4.49 allows 4.05). null = any.
 import { ceilCurrency, roundCurrency } from "@/utils/currency"
 
-/**
- * The most a discount may take off `subtotal`.
- * @param {object} args
- * @param {number} args.originalTotal - what the line or sale costs at its original price
- * @param {number} args.subtotal - what it costs before this discount (after any price change)
- * @param {number|null} args.limit - the user's limit in percent, null for any
- * @param {number} [args.offerPercent] - what an offer already takes off; the limit applies on top
- * @returns {number}
- */
+/** Most a discount may take off `subtotal`: `limit`% of `originalTotal` on top of any offer. */
 export function maxDiscountAmount({ originalTotal, subtotal, limit, offerPercent = 0 }) {
 	const before = Math.max(0, Number(subtotal) || 0)
 	if (limit === null || limit === undefined) {

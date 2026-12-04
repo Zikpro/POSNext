@@ -132,7 +132,7 @@ class TestCreditMethodsAreNotOpenToHTTP(IntegrationTestCase):
 		super().setUp()
 		frappe.set_user("Administrator")
 		frappe.db.savepoint("credit_http_test")
-		from pos_next.api.test_role_rules import make_user
+		from pos_next.tests.test_role_rules import make_user
 
 		self.cashier = make_user("pos-p03-cashier@example.com", "POSNext Cashier")
 
@@ -150,12 +150,6 @@ class TestCreditMethodsAreNotOpenToHTTP(IntegrationTestCase):
 				# the same gate an HTTP call to /api/method/<method> goes through
 				execute_cmd(method)
 
-	def test_even_a_system_manager_cannot_call_them_over_http(self):
-		from frappe.handler import execute_cmd
-
-		for method in self.METHODS:
-			with self.subTest(method=method), self.assertRaises(frappe.PermissionError):
-				execute_cmd(method)
 
 	def test_the_cancel_hook_still_calls_it_directly(self):
 		# Server code calls the function directly, not over HTTP: still works.

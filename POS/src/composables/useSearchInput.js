@@ -49,10 +49,8 @@ const SCANNER_CHAR_GAP_MS = 50
  *   - This guarantees no barcode is ever lost, even when scanning different
  *     items faster than the API can respond (~50 ms between scans).
  *
- * A failed scan sets `scanError`, shown under the search bar until the next
- * scan or a dismiss. A newer failure replaces it (a repeat of the same one
- * counts up) and a successful scan clears it, so messages never stack.
- * An unknown barcode also plays a short beep (throttled in barcodeBeep.js).
+ * A failed scan shows `scanError` under the search bar (a newer one replaces it, a good
+ * scan clears it); an unknown barcode also beeps (barcodeBeep.js).
  *
  * @param {Object} options
  * @param {Object} options.itemStore          - Pinia item-search store
@@ -107,14 +105,8 @@ export function useSearchInput({ itemStore, onItemFound, isAnyDialogOpen }) {
 		return input === topElement || input.contains(topElement)
 	}
 
-	/**
-	 * Scanners set up with an F4 prefix send F4 before the barcode. F4 moves the
-	 * cursor to an empty search bar wherever it was, synchronously, because the
-	 * barcode keys follow within milliseconds. Alt+F4 and other modified presses
-	 * are left alone. While a dialog or overlay is open the scan is held back
-	 * (holdScanKey), so it can neither reach the cart behind it nor be typed into
-	 * the dialog, e.g. as a quantity (P1-10).
-	 */
+	// F4 (scanner prefix) jumps to an empty search bar; while a dialog is open the scan is
+	// held back, so it is neither added to the cart nor typed into the dialog (P1-10).
 	function handleGlobalKeyDown(event) {
 		if (heldScan) {
 			holdScanKey(event)
@@ -139,11 +131,8 @@ export function useSearchInput({ itemStore, onItemFound, isAnyDialogOpen }) {
 		input.focus()
 	}
 
-	/**
-	 * Swallow the keys of a scan made while a dialog is open: the barcode characters
-	 * and its Enter never reach the focused field. Ends on Enter, on any other key, or
-	 * after a pause no scanner makes; a held barcode is reported, never added.
-	 */
+	// Swallow a scan made while a dialog is open (reported, never added); ends on Enter,
+	// any other key, or a pause no scanner makes.
 	function holdScanKey(event) {
 		const typed = event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey
 		if (!typed && event.key !== "Enter" && event.key !== "Shift") {

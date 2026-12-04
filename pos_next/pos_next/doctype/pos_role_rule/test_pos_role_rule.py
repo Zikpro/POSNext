@@ -1,18 +1,11 @@
 # Copyright (c) 2026, BrainWise and contributors
 # For license information, please see license.txt
 
-"""POS Role Rule validation: the discount percent range and one enabled rule per role and till.
-
-Run with either:
-    bench --site <site> run-tests --doctype "POS Role Rule"
-    bench --site <site> run-tests --module pos_next.pos_next.doctype.pos_role_rule.test_pos_role_rule
-
-Every test is rolled back to a savepoint (see RoleRulesTestCase), so nothing is kept.
-"""
+"""POS Role Rule doctype validation."""
 
 import frappe
 
-from pos_next.api.test_role_rules import (
+from pos_next.tests.test_role_rules import (
 	ROLE_CASHIER,
 	ROLE_SUPERVISOR,
 	TILL_A,

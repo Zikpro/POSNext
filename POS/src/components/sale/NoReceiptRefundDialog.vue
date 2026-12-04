@@ -91,12 +91,8 @@
 </template>
 
 <script setup>
-/**
- * Refund without a receipt (POS Role Rule "Refund Without Receipt"): a return Sales
- * Invoice with no original sale that puts the stock back in the till's warehouse.
- * The server refuses it for users whose rules do not allow it. No loyalty points are
- * given or reversed (there is no original sale).
- */
+// Refund without a receipt (role rule, checked by the server): a return with no original
+// sale; stock goes back to the till's warehouse and no points change.
 import { useOfflineStatus } from "@/composables/useOfflineStatus"
 import { useToast } from "@/composables/useToast"
 import { useItemSearchStore } from "@/stores/itemSearch"

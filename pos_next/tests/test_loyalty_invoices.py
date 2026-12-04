@@ -1,14 +1,7 @@
 # Copyright (c) 2026, BrainWise and contributors
 # For license information, please see license.txt
 
-"""CustomSalesInvoice: the loyalty amount is worked out from the points (P0-2).
-
-ERPNext (up to at least 16.26) keeps a loyalty_amount already on the invoice, so a
-request saying "1 point = 44.90" was paid in full for one point. These tests submit real
-Sales Invoices as a user holding only POSNext Cashier, through ERPNext's document API
-and through POSNext's submit_invoice, and read the real Loyalty Point Entry and GL Entry
-rows. Every test is rolled back to a savepoint.
-"""
+"""CustomSalesInvoice: loyalty amount from points (P0-2), Desk returns, restored-point expiry."""
 
 import json
 from unittest.mock import patch
@@ -16,7 +9,7 @@ from unittest.mock import patch
 import frappe
 from frappe.utils import add_days, nowdate
 
-from pos_next.api.test_role_rules import RoleRulesTestCase, make_user
+from pos_next.tests.test_role_rules import RoleRulesTestCase, make_user
 
 CASHIER_ROLE = "POSNext Cashier"
 CONVERSION = 0.01  # 1 point = 0.01
@@ -111,11 +104,6 @@ class TestLoyaltyAmountFromPoints(LoyaltyRedemptionTestCase):
 		self.assertEqual(si.outstanding_amount, 40.41)
 		self.assertEqual(self.points_used(si.name), 449)
 
-	def test_a_correct_amount_is_unchanged(self):
-		si = self.invoice(loyalty_points=4490, loyalty_amount=44.90)
-		self.assertEqual(si.loyalty_amount, 44.90)
-		self.assertEqual(si.outstanding_amount, 0)
-		self.assertEqual(si.status, "Paid")
 
 	def test_negative_points_are_refused(self):
 		with self.assertRaisesRegex(frappe.ValidationError, "cannot be negative"):

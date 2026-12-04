@@ -498,11 +498,7 @@ def get_wallet_info(customer, company, pos_profile=None):
 				message=f"Customer: {customer}, Company: {company}, Error: {str(e)}"
 			)
 
-	# Loyalty points are a separate ledger from the wallet, so they are read
-	# outside the wallet branches above. A customer can hold points without ever
-	# having had a Wallet record created, and previously that returned 0 points
-	# even though ERPNext showed them. Reported for display only - never spent
-	# from here - and no Wallet is created just to read them.
+	# Points are a separate ledger: read them even without a Wallet record (display only).
 	loyalty_program = frappe.db.get_value(
 		"Customer",
 		customer,

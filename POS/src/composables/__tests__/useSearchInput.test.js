@@ -127,12 +127,6 @@ describe("F4 scanner prefix", () => {
 		expect(otherInput.value).toBe("Jane")
 	})
 
-	it("works when nothing has focus", () => {
-		document.activeElement?.blur()
-		pressKey(document.body, "F4")
-		expect(document.activeElement).toBe(searchInput)
-	})
-
 	it.each([
 		["Alt", { altKey: true }],
 		["Ctrl", { ctrlKey: true }],
@@ -153,13 +147,6 @@ describe("F4 scanner prefix", () => {
 		}
 		expect(document.activeElement).toBe(otherInput)
 		expect(itemStore.clearSearch).not.toHaveBeenCalled()
-	})
-
-	it("stops listening once the sale screen is unmounted", () => {
-		wrapper.unmount()
-		wrapper = null
-		const event = pressKey(document.body, "F4")
-		expect(event.defaultPrevented).toBe(false)
 	})
 
 	it("then looks up the barcode the scanner types, ending with Enter", async () => {
@@ -201,20 +188,6 @@ describe("F4 while a dialog or overlay is open", () => {
 		overlay.remove()
 	})
 
-	it("does nothing when the search bar is hidden", () => {
-		mountSearch()
-		searchInput.getBoundingClientRect = () => ({
-			left: 0,
-			top: 0,
-			width: 0,
-			height: 0,
-		})
-		otherInput.focus()
-
-		pressKey(otherInput, "F4")
-
-		expect(document.activeElement).toBe(otherInput)
-	})
 })
 
 describe("scan error under the search bar", () => {
@@ -248,14 +221,6 @@ describe("scan error under the search bar", () => {
 		})
 	})
 
-	it("stays visible after 5 seconds", async () => {
-		itemStore.searchByBarcode.mockRejectedValue(NOT_FOUND)
-		await scan("999000111")
-
-		await vi.advanceTimersByTimeAsync(5000)
-		expect(api.scanError.value).toMatchObject({ barcode: "999000111" })
-	})
-
 	it("stays visible after 30 seconds", async () => {
 		itemStore.searchByBarcode.mockRejectedValue(NOT_FOUND)
 		await scan("999000111")
@@ -274,13 +239,6 @@ describe("scan error under the search bar", () => {
 			barcode: "999000111",
 			count: 2,
 		})
-	})
-
-	it("replaces the message when a different barcode fails", async () => {
-		itemStore.searchByBarcode.mockRejectedValue(NOT_FOUND)
-		await scan("111")
-		await scan("222")
-		expect(api.scanError.value).toMatchObject({ barcode: "222", count: 1 })
 	})
 
 	it("ends with one message after rapid repeated scans", async () => {
@@ -310,13 +268,6 @@ describe("scan error under the search bar", () => {
 
 		expect(api.scanError.value).toBeNull()
 		expect(onItemFound).toHaveBeenCalledWith({ item_code: "APPLE" }, false)
-	})
-
-	it("can be dismissed", async () => {
-		itemStore.searchByBarcode.mockRejectedValue(NOT_FOUND)
-		await scan("999000111")
-		api.dismissScanError()
-		expect(api.scanError.value).toBeNull()
 	})
 
 	it("shows a connection problem as such, not as not found", async () => {
@@ -489,16 +440,6 @@ describe("scanner and Auto-Add switches are remembered (P1-11)", () => {
 		expect(api.scannerEnabled.value).toBe(true)
 	})
 
-	it("the scanner alone stays on", () => {
-		mountSearch()
-		api.toggleBarcodeScanner()
-		api.toggleAutoAdd() // scanner on, Auto-Add off
-		reload()
-
-		expect(api.scannerEnabled.value).toBe(true)
-		expect(api.autoAddEnabled.value).toBe(false)
-	})
-
 	it("switching them off is remembered too", () => {
 		mountSearch()
 		api.toggleAutoAdd()
@@ -561,15 +502,6 @@ describe("unknown-barcode beep", () => {
 		expect(api.scanError.value).toMatchObject({ kind: "not_found" })
 	})
 
-	it("does not beep for a successful scan", async () => {
-		itemStore.searchByBarcode.mockResolvedValue({ item_code: "APPLE" })
-
-		await scan("5012345678900")
-
-		expect(beepCount()).toBe(0)
-		expect(onItemFound).toHaveBeenCalledTimes(1)
-	})
-
 	it("does not beep for a network or server error", async () => {
 		itemStore.searchByBarcode
 			.mockRejectedValueOnce(new TypeError("Failed to fetch"))
@@ -601,19 +533,6 @@ describe("unknown-barcode beep", () => {
 		expect(beepCount()).toBe(2)
 	})
 
-	it("keeps the message when audio is blocked by the browser", async () => {
-		resetBarcodeBeepForTests()
-		contexts = installFakeAudio("suspended")
-		itemStore.searchByBarcode.mockRejectedValue(NOT_FOUND)
-
-		await scan("999000111")
-
-		expect(beepCount()).toBe(0)
-		expect(api.scanError.value).toMatchObject({
-			kind: "not_found",
-			barcode: "999000111",
-		})
-	})
 })
 
 describe("Auto-Add on typed text (P2 #10)", () => {

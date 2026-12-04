@@ -80,24 +80,14 @@ def _is_leaf_customer_group(name):
 
 
 def _territory_exists(name):
-	"""True when the Territory record exists.
-
-	Unlike Customer Group this deliberately allows group nodes: "All
-	Territories" is a group node and is ERPNext's conventional territory for a
-	customer, so restricting to leaves would silently relocate customers.
-	"""
+	"""True when the Territory exists; group nodes allowed ("All Territories" is the usual one)."""
 	if not name:
 		return False
 	return bool(frappe.db.exists("Territory", name))
 
 
 def _resolve_customer_group(customer_group=None):
-	"""Resolve a Customer Group that actually exists on this site.
-
-	Order: the value supplied by the caller, then Selling Settings' default,
-	then the first non-group record in tree order. Nothing is hardcoded, so a
-	site without "Individual" no longer fails with a LinkValidationError.
-	"""
+	"""Existing Customer Group: the one given, else Selling Settings' default, else the first leaf."""
 	candidates = [
 		customer_group,
 		frappe.db.get_single_value("Selling Settings", "customer_group"),
@@ -120,13 +110,8 @@ def _resolve_customer_group(customer_group=None):
 
 
 def _resolve_territory(territory=None):
-	"""Resolve a Territory that actually exists on this site.
-
-	Order: the value supplied by the caller, then Selling Settings' default,
-	then "All Territories" when present, then the first record in tree order.
-	Returns None when the site has no Territory at all; Customer.territory is
-	not mandatory, so ERPNext handles that case itself.
-	"""
+	"""An existing Territory: the one given, else Selling Settings' default, else "All Territories",
+	else the first one; None if the site has none (territory is optional)."""
 	candidates = [
 		territory,
 		frappe.db.get_single_value("Selling Settings", "territory"),
@@ -307,21 +292,8 @@ def get_default_loyalty_program_from_settings(company=None, pos_profile=None):
 
 @frappe.whitelist()
 def update_customer(customer, customer_name=None, mobile_no=None, email_id=None, customer_group=None, territory=None):
-	"""Update a customer from the till: only the fields given are changed (P0-1).
-
-	The till used to save every field through frappe.client.set_value, sending blank
-	group and territory (the edit form never had them), which wiped them. Here:
-	* a field that is not given, or is blank, is left as it is: the till cannot blank a
-	  customer's name, group, territory, mobile or email by accident;
-	* group and territory must exist (group must not be a group node);
-	* mobile and email go to the customer's primary Contact when there is one, because
-	  Customer.mobile_no / email_id are fetched from that Contact on every save, so
-	  writing them on the Customer alone would be thrown away. Without a contact they
-	  are set on the Customer, and ERPNext creates the contact.
-
-	Returns the customer's name, customer_name, mobile_no, email_id, customer_group and
-	territory after the update.
-	"""
+	"""P0-1: update a customer from the till; blank or missing fields are left as they are. Mobile
+	and email go to the primary Contact when there is one (the Customer fetches them from it)."""
 	if not customer or not frappe.db.exists("Customer", customer):
 		frappe.throw(_("Customer {0} not found").format(customer))
 	if not frappe.has_permission("Customer", "write", customer):

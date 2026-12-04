@@ -275,18 +275,8 @@ def _pricing_rule_to_string(value):
 
 
 def _align_discount_with_rate(item):
-    """Set an item's discount percent and amount to the discount its rate really gives.
-
-    The till rounds a discounted price UP to the penny, so a discount is never more than
-    the one entered: 10% off 2.99 is charged 2.70, which is 9.70%. ERPNext (16.60 and
-    later) works out its own price from the percent (2.99 - 0.30 = 2.69) and, when that
-    differs from the rate sent, keeps the rate but resets the percent to 0. Sending the
-    true percent (9.70%, amount 0.29) gives the same price, so the invoice keeps it.
-
-    Only touches items sold below their price list rate with a discount given; the rate
-    itself is never changed. If the percent cannot be stored precisely enough to give the
-    same price, the item is left as it was.
-    """
+    """Store the discount % the rounded-up rate really gives (10% off 2.99 is 2.70 = 9.70%);
+    ERPNext 16.60+ otherwise resets the percent to 0. The rate itself is never changed."""
     price_list_rate = flt(item.get("price_list_rate"))
     rate = flt(item.get("rate"))
     has_discount = flt(item.get("discount_percentage")) > 0 or flt(item.get("discount_amount")) > 0
@@ -1336,11 +1326,8 @@ def submit_invoice(invoice=None, data=None):
     # Track whether invoice was successfully submitted
     invoice_submitted = False
 
-    # The refund the cashier asked for, read from the payload before ERPNext's
-    # set_total_amount_to_default_mop() can rewrite an over-tendered return
-    # (it replaces the rows with "return total - tendered", e.g. 25.00 tendered
-    # on a 22.45 return becomes a 2.55 refund). Validated in
-    # _apply_loyalty_share_to_return().
+    # The refund the cashier asked for, read before set_total_amount_to_default_mop() rewrites
+    # an over-tendered return; validated in _apply_loyalty_share_to_return().
     requested_refund = None
     if invoice.get("is_return") and invoice.get("payments") is not None:
         requested_refund = flt(
@@ -1531,11 +1518,8 @@ def submit_invoice(invoice=None, data=None):
             requested_refund=requested_refund,
         )
 
-        # "Add to Customer Credit Balance": the return's money part is booked against
-        # the original's current outstanding. What the customer still owes on the
-        # original is settled first; only the excess becomes credit, held on the
-        # return itself so the Credit Balance payment can spend it. Cash and card
-        # refunds are not affected.
+        # "Add to Customer Credit Balance": what is still owed on the original is settled first;
+        # only the excess becomes credit, held on the return. Cash/card refunds are unaffected.
         return_credit_to_original = 0.0
         if (
             invoice_doc.get("is_return")
@@ -2208,17 +2192,8 @@ LOYALTY_MODE_OF_PAYMENT = "Redeem Points"
 
 
 def _loyalty_return_state(original, exclude_return=None, for_update=False):
-    """Loyalty and money position of an original invoice across its returns.
-
-    Each return records the points it restored on itself (negative
-    loyalty_points, with loyalty_redemption_account marking a POSNext record).
-    Returns submitted before that record existed fall back to the proportional
-    share the previous implementation restored, so their history is unchanged.
-
-    Money returned by a return is its value less the loyalty it restored, so a
-    refund the cashier chose not to pay out (left as customer credit) still
-    counts as returned money.
-    """
+    """Loyalty and money already returned against an original invoice. Returns made before
+    the per-return record existed fall back to the old proportional share."""
     points = cint(original.get("loyalty_points")) if cint(original.get("redeem_loyalty_points")) else 0
     amount = flt(original.get("loyalty_amount")) if points else 0.0
     grand_total = abs(flt(original.get("grand_total")))
@@ -2294,27 +2269,9 @@ def _require_full_refund(invoice_doc, requested_refund, add_to_customer_balance,
 def _apply_loyalty_share_to_return(
     invoice_doc, pos_profile=None, add_to_customer_balance=False, requested_refund=None
 ):
-    """Make the backend authoritative over the loyalty/money split of a return.
-
-    The money refunded is what the cashier tendered (editable in the POS), or,
-    when the refund goes to the customer wallet, the default split taken from
-    the original invoice. Money above the return value, or above what the
-    original was actually paid in money, is rejected. The loyalty restored is
-    the remaining gap, capped by the loyalty still restorable, and is recorded
-    on the return so it can never be restored twice.
-
-    The loyalty-settled share comes back as points, not money. Writing that
-    share off keeps it off Debtors so it cannot also become a cash refund or an
-    artificial customer credit, and posting it to the original redemption
-    account reverses the loyalty expense. The write-off is NEGATIVE on purpose:
-    make_write_off_gl_entry() credits debit_to, and on a return Debtors already
-    carries the loyalty share as a credit, so a negative write-off debits it
-    back to zero. Returns the loyalty share actually applied.
-
-    requested_refund is the money the cashier asked for, taken from the request
-    payload; when given it is validated instead of the payment rows, which
-    ERPNext may already have rewritten for an over-tendered return.
-    """
+    """Split a return into money (the refund asked for, capped by what was paid in money) and
+    restored loyalty (the rest, recorded on the return so it is never restored twice). The
+    loyalty share is a negative write-off to the redemption account, so Debtors ends at zero."""
     if not (invoice_doc.get("is_return") and invoice_doc.get("return_against")):
         return 0.0
 

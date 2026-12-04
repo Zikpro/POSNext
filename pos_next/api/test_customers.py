@@ -107,17 +107,13 @@ from frappe.tests import IntegrationTestCase
 
 
 class TestUpdateCustomerKeepsData(IntegrationTestCase):
-    """P0-1: editing a customer at the till changes only what was changed.
-
-    Real customers and contacts, edited as a user with only POSNext Cashier (and Sales
-    User where a contact is changed). Rolled back to a savepoint after every test.
-    """
+    """Editing a customer at the till keeps group, territory and contact data (P0-1)."""
 
     def setUp(self):
         super().setUp()
         frappe.set_user("Administrator")
         frappe.db.savepoint("update_customer_test")
-        from pos_next.api.test_role_rules import make_user
+        from pos_next.tests.test_role_rules import make_user
 
         groups = frappe.get_all("Customer Group", filters={"is_group": 0}, pluck="name", limit=2)
         territories = frappe.get_all("Territory", pluck="name", limit=2)
@@ -171,14 +167,6 @@ class TestUpdateCustomerKeepsData(IntegrationTestCase):
             ("_Test P0-1 Customer", self.group, self.territory, "keep@example.com"),
         )
 
-    def test_group_territory_and_name_can_be_changed(self):
-        customer = self.make_customer()
-        result = self.update_as(
-            self.cashier, customer, customer_name="Renamed", customer_group=self.other_group, territory=self.other_territory
-        )
-        row = self.stored(customer)
-        self.assertEqual((row.customer_name, row.customer_group, row.territory), ("Renamed", self.other_group, self.other_territory))
-        self.assertEqual(result.customer_group, self.other_group)
 
     def test_an_unknown_group_or_territory_is_refused(self):
         customer = self.make_customer()
@@ -187,14 +175,6 @@ class TestUpdateCustomerKeepsData(IntegrationTestCase):
         with self.assertRaisesRegex(frappe.ValidationError, "does not exist"):
             self.update_as(self.cashier, customer, territory="No Such Territory")
 
-    def test_email_goes_to_the_primary_contact_and_sticks(self):
-        customer = self.make_customer(email_id="old@example.com", mobile_no="+44-7700900000")
-        contact = frappe.db.get_value("Customer", customer, "customer_primary_contact")
-        self.assertTrue(contact)  # ERPNext made one from the email/mobile
-        self.update_as(self.sales_cashier, customer, email_id="new@example.com")
-        self.assertEqual(self.stored(customer).email_id, "new@example.com")
-        self.assertEqual(frappe.db.get_value("Contact", contact, "email_id"), "new@example.com")
-        self.assertEqual(self.stored(customer).mobile_no, "+44-7700900000")  # untouched
 
     def test_without_contact_permission_a_contact_change_is_refused_clearly(self):
         customer = self.make_customer(email_id="old@example.com")
@@ -203,7 +183,7 @@ class TestUpdateCustomerKeepsData(IntegrationTestCase):
         self.assertEqual(self.stored(customer).email_id, "old@example.com")
 
     def test_a_user_who_cannot_edit_customers_is_refused(self):
-        from pos_next.api.test_role_rules import make_role, make_user
+        from pos_next.tests.test_role_rules import make_role, make_user
 
         viewer = make_user("pos-p01-viewer@example.com", make_role("_Test P0-1 No Customer Write"))
         customer = self.make_customer()

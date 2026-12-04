@@ -1,11 +1,5 @@
-/**
- * Short error beep for unknown barcodes, built with the Web Audio API.
- *
- * Browsers only let a page make sound after a user gesture. The context is
- * created on the first pointer or key press, and a beep played before that
- * (or while the browser keeps the context suspended) is skipped silently.
- * The visual barcode message does not depend on this module.
- */
+// Short error beep for unknown barcodes (Web Audio). Browsers only allow sound after a user
+// gesture, so a beep before the first click or key press is skipped silently.
 
 const BEEP_FREQUENCY_HZ = 880
 const BEEP_DURATION_S = 0.3
