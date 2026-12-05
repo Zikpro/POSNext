@@ -1821,10 +1821,13 @@ watch(paymentMethods, (val) => {
 console.log("walletPaymentMethods", walletPaymentMethods.value)
 
 
+// The whole-sale discount is taken from the total after item discounts, as ERPNext and the server do
+const wholeSaleBase = computed(() => roundCurrency(props.grandTotal + (props.additionalDiscount || 0)))
+
 // Calculate the actual discount amount based on type (percentage or fixed amount)
 const calculatedAdditionalDiscount = computed(() => {
 	if (additionalDiscountType.value === "percentage") {
-		return roundCurrency((props.subtotal * localAdditionalDiscount.value) / 100)
+		return roundCurrency((wholeSaleBase.value * localAdditionalDiscount.value) / 100)
 	}
 	return roundCurrency(localAdditionalDiscount.value)
 })
@@ -2670,11 +2673,11 @@ function getMethodTotal(methodName) {
 }
 
 // The most the whole-sale discount may take off: the user's limit (POS Role Rule, or
-// POS Settings) as a percent of the subtotal; the whole subtotal when any discount is allowed
+// POS Settings) as a percent of wholeSaleBase; all of it when any discount is allowed
 const maxAdditionalDiscount = computed(() =>
 	maxDiscountAmount({
-		originalTotal: props.subtotal,
-		subtotal: props.subtotal,
+		originalTotal: wholeSaleBase.value,
+		subtotal: wholeSaleBase.value,
 		limit: settingsStore.discountLimit,
 	}),
 )
@@ -2702,13 +2705,13 @@ function handleAdditionalDiscountChange() {
 		}
 
 		// Convert percentage to amount, rounded DOWN so it is never over the percent entered
-		discountAmount = floorCurrency((props.subtotal * discountValue) / 100)
+		discountAmount = floorCurrency((wholeSaleBase.value * discountValue) / 100)
 	} else {
 		// Amount mode
 		discountAmount = discountValue
 
 		// For amount mode, cap at the user's limit converted to money
-		if (limit !== null && props.subtotal > 0 && discountAmount > maxAdditionalDiscount.value) {
+		if (limit !== null && wholeSaleBase.value > 0 && discountAmount > maxAdditionalDiscount.value) {
 			const maxAmount = maxAdditionalDiscount.value
 			localAdditionalDiscount.value = maxAmount
 			discountAmount = maxAmount
@@ -2723,12 +2726,12 @@ function handleAdditionalDiscountChange() {
 		}
 	}
 
-	// Ensure discount doesn't exceed subtotal
-	if (discountAmount > props.subtotal) {
+	// Ensure discount doesn't exceed the total it is taken from
+	if (discountAmount > wholeSaleBase.value) {
 		if (additionalDiscountType.value === "amount") {
-			localAdditionalDiscount.value = props.subtotal
+			localAdditionalDiscount.value = wholeSaleBase.value
 		}
-		discountAmount = props.subtotal
+		discountAmount = wholeSaleBase.value
 	}
 
 	// Ensure non-negative

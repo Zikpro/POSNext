@@ -1294,6 +1294,8 @@ def submit_invoice(invoice=None, data=None):
 
     pos_profile = invoice.get("pos_profile")
     doctype = invoice.get("doctype", "Sales Invoice")
+    if invoice.get("is_return") and invoice.get("return_against"):
+        _lock_sale_being_returned(doctype, invoice["return_against"])
 
     # Normalize pricing_rules before processing
     standardize_pricing_rules(invoice.get("items"))
@@ -2191,6 +2193,17 @@ def _build_item_tax_map(taxes: list) -> dict:
 LOYALTY_MODE_OF_PAYMENT = "Redeem Points"
 
 
+def _lock_sale_being_returned(doctype, original):
+    """P2 #5: a second return of a sale waits for the first, then sees it. The lock is taken
+    first in a new transaction, as an older snapshot would miss the first return in ERPNext's
+    "already returned" check and in the points rebuild."""
+    if doctype not in ("Sales Invoice", "POS Invoice"):
+        return
+    if not frappe.in_test:  # a test rolls back its own data
+        frappe.db.commit()
+    frappe.db.sql(f"select name from `tab{doctype}` where name = %s for update", original)
+
+
 def _loyalty_return_state(original, exclude_return=None, for_update=False):
     """Loyalty and money already returned against an original invoice. Returns made before
     the per-return record existed fall back to the old proportional share."""
@@ -2734,16 +2747,18 @@ def prepare_return_invoice(invoice_name, pos_opening_shift=None):
             "Sales Invoice Item", filters={"parent": invoice_name}, fields=["name", "qty"]
         )
     }
+    # Weighed quantities are rounded, as 0.537 - 0.3 would show as 0.23700000000000004
+    qty_precision = frappe.get_precision("Sales Invoice Item", "qty")
 
     def process_return_item(item):
         """Process single item for return, returns None if not returnable."""
         item_ref = item.get("sales_invoice_item") or item.get("item_code")
         if item.get("sales_invoice_item") in original_row_qty:
             original_qty = original_row_qty[item.get("sales_invoice_item")]
-            remaining_qty = original_qty - returned_qty_map.get(item_ref, 0)
+            remaining_qty = flt(original_qty - returned_qty_map.get(item_ref, 0), qty_precision)
         else:
             remaining_qty = abs(flt(item.get("qty", 0)))
-            original_qty = remaining_qty + returned_qty_map.get(item_ref, 0)
+            original_qty = flt(remaining_qty + returned_qty_map.get(item_ref, 0), qty_precision)
 
         if remaining_qty <= 0:
             return None
@@ -2769,7 +2784,7 @@ def prepare_return_invoice(invoice_name, pos_opening_shift=None):
         return {
             **item,
             "original_qty": original_qty,
-            "already_returned": original_qty - remaining_qty,
+            "already_returned": flt(original_qty - remaining_qty, qty_precision),
             "remaining_qty": remaining_qty,
             "qty": -remaining_qty,
             "price_list_rate": price_list_rate,

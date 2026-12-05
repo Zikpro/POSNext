@@ -158,12 +158,33 @@ watch(showDialog, (open) => {
 	if (props.posProfile) loadPaymentMethods.reload()
 })
 
+// The till loads only some items, so the server is searched too
+const serverMatches = ref([])
+let searchTimer = null
+watch(search, (value) => {
+	clearTimeout(searchTimer)
+	serverMatches.value = []
+	const term = value.trim()
+	if (term.length < 2 || isOffline.value || !props.posProfile) return
+	searchTimer = setTimeout(async () => {
+		try {
+			const res = await call("pos_next.api.items.get_items", { pos_profile: props.posProfile, search_term: term, start: 0, limit: 8 })
+			const items = res?.message || res
+			if (search.value.trim() === term) serverMatches.value = Array.isArray(items) ? items : []
+		} catch {
+			serverMatches.value = []
+		}
+	}, 300)
+})
+
 const matches = computed(() => {
 	const term = search.value.trim().toLowerCase()
 	if (term.length < 2) return []
-	return (itemStore.allItems || [])
-		.filter((item) => `${item.item_code} ${item.item_name || ""}`.toLowerCase().includes(term))
-		.slice(0, 8)
+	const loaded = (itemStore.allItems || []).filter((item) =>
+		`${item.item_code} ${item.item_name || ""}`.toLowerCase().includes(term),
+	)
+	const codes = new Set(loaded.map((item) => item.item_code))
+	return [...loaded, ...serverMatches.value.filter((item) => !codes.has(item.item_code))].slice(0, 8)
 })
 
 function itemPrice(item) {
