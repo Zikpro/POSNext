@@ -2,7 +2,7 @@
 # See license.txt
 
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 from pos_next.pos_next.doctype.pos_coupon.pos_coupon import (
     _get_customer_coupon_usage_count,
@@ -11,7 +11,7 @@ from pos_next.pos_next.doctype.pos_coupon.pos_coupon import (
 
 class TestPOSCoupon(unittest.TestCase):
     @patch("pos_next.pos_next.doctype.pos_coupon.pos_coupon.frappe.get_meta")
-    @patch("pos_next.pos_next.doctype.pos_coupon.pos_coupon.frappe.db")
+    @patch("pos_next.pos_next.doctype.pos_coupon.pos_coupon.frappe.db", new_callable=MagicMock)
     def test_one_use_coupon_counts_sales_invoice_and_pos_invoice(self, mock_db, mock_get_meta):
         def table_exists(doctype):
             return doctype in {"Sales Invoice", "POS Invoice"}
@@ -37,7 +37,7 @@ class TestPOSCoupon(unittest.TestCase):
         )
 
     @patch("pos_next.pos_next.doctype.pos_coupon.pos_coupon.frappe.get_meta")
-    @patch("pos_next.pos_next.doctype.pos_coupon.pos_coupon.frappe.db")
+    @patch("pos_next.pos_next.doctype.pos_coupon.pos_coupon.frappe.db", new_callable=MagicMock)
     def test_one_use_coupon_skips_doctypes_without_coupon_field(self, mock_db, mock_get_meta):
         mock_db.table_exists.return_value = True
         mock_db.count.return_value = 4
