@@ -41,14 +41,14 @@ beforeAll(() => {
 		text.replace(/\{(\d+)\}/g, (_, i) => args[i])
 })
 
-// A one-unit item, as get_item_detail returns it: the stock unit is always listed
+// A one-unit item: item_uoms lists only other units, so it is empty
 const ITEM = {
 	item_code: "ITEM-A",
 	item_name: "Item A",
 	stock_uom: "Nos",
 	rate: 2.5,
 	price_list_rate: 2.5,
-	item_uoms: [{ uom: "Nos", conversion_factor: 1 }],
+	item_uoms: [],
 }
 
 let wrappers = []

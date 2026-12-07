@@ -288,19 +288,15 @@ def get_item_detail(item, doc=None, warehouse=None, price_list=None, company=Non
 	res["item_group"] = item_data.get("item_group")
 	res["brand"] = item_data.get("brand")
 
-	# Add UOMs data
+	# Other units only, as get_items sends them: the till adds the stock unit itself, and a
+	# one-unit item must not open the unit picker on a scan (BrainWise 982edb1)
 	uoms = frappe.get_all(
 		"UOM Conversion Detail",
 		filters={"parent": item_code},
 		fields=["uom", "conversion_factor"],
 	)
-
-	# Add stock UOM if not already in uoms list
 	stock_uom = item_data.get("stock_uom")
-	if stock_uom and not any(u.get("uom") == stock_uom for u in uoms):
-		uoms.append({"uom": stock_uom, "conversion_factor": 1.0})
-
-	res["item_uoms"] = uoms
+	res["item_uoms"] = [u for u in uoms if u.get("uom") != stock_uom]
 
 	return res
 
